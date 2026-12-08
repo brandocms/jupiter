@@ -957,4 +957,56 @@ test.describe('Jupiter Looper Module', () => {
       expect(leftover).toBe(0)
     })
   })
+
+  test.describe('Item markers', () => {
+    // data-looper-item and the older data-panner-item must behave the same
+    const CASES = [
+      { marker: 'data-looper-item', page: 'basic', testId: 'looper-basic' },
+      { marker: 'data-panner-item', page: 'panner', testId: 'looper-panner' },
+    ]
+
+    const crawlSpeed = (page, testId) =>
+      page.locator(`[data-testid="${testId}"]`).evaluate(el => el.$loop.animation.speed)
+
+    for (const { marker, page: pageName, testId } of CASES) {
+      test(`hover eases the crawl down and back up with ${marker}`, async ({ page }) => {
+        await gotoLooper(page, pageName, testId)
+
+        // Put the pointer just inside the left edge of a fully visible card, so
+        // the card keeps passing under it while it crawls left
+        const point = await page.locator(`[data-testid="${testId}"]`).evaluate((el, marker) => {
+          const card = Array.from(el.querySelectorAll(`[${marker}]`))
+            .map(item => item.getBoundingClientRect())
+            .find(rect => rect.left > 100 && rect.right < window.innerWidth - 100)
+          return { x: card.left + 20, y: card.top + card.height / 2 }
+        }, marker)
+
+        expect(await crawlSpeed(page, testId)).toBeCloseTo(1, 1)
+
+        await page.mouse.move(point.x, point.y)
+        await page.waitForTimeout(1000) // ease.mouseOver.duration is 0.75s
+        expect(await crawlSpeed(page, testId)).toBeLessThan(0.4)
+
+        await page.mouse.move(5, 5)
+        await page.waitForTimeout(1000) // ease.mouseOut.duration is 0.75s
+        expect(await crawlSpeed(page, testId)).toBeGreaterThan(0.9)
+      })
+
+      test(`items ignore the pointer while dragging with ${marker}`, async ({ page }) => {
+        await gotoLooper(page, pageName, testId)
+
+        const pointerEvents = await page.locator(`[data-testid="${testId}"]`).evaluate((el, marker) => {
+          const track = el.querySelector('[data-looper]')
+          const item = track.querySelector(`[${marker}]`)
+          const before = getComputedStyle(item).pointerEvents
+          track.classList.add('looper-dragging')
+          const during = getComputedStyle(item).pointerEvents
+          track.classList.remove('looper-dragging')
+          return { before, during }
+        }, marker)
+
+        expect(pointerEvents).toEqual({ before: 'auto', during: 'none' })
+      })
+    }
+  })
 })

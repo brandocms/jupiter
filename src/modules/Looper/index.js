@@ -23,6 +23,10 @@ const PING_PONG_PAUSE_MS = 200
 const VELOCITY_WINDOW_MS = 150
 const SPEED_RAMP_DURATION = 2
 
+// Both markers make an item: data-looper-item, and the older data-panner-item
+// still used on many sites. Clones carry whichever marker the original had.
+const ITEM_SELECTOR = '[data-looper-item], [data-panner-item]'
+
 /**
  * Looper Module
  *
@@ -744,7 +748,7 @@ function horizontalLoop(app, items, config) {
     if (!document.getElementById('looper-drag-style')) {
       const style = document.createElement('style')
       style.id = 'looper-drag-style'
-      style.textContent = '.looper-dragging [data-looper-item] { pointer-events: none; }'
+      style.textContent = `.looper-dragging :is(${ITEM_SELECTOR}) { pointer-events: none; }`
       document.head.appendChild(style)
     }
 
@@ -1625,7 +1629,7 @@ function horizontalLoop(app, items, config) {
 
     function onMouseEnter(e) {
       if (!animation) return
-      if (!e.target.closest('[data-looper-item]')) return
+      if (!e.target.closest(ITEM_SELECTOR)) return
 
       if (hoverAnimation) {
         hoverAnimation.stop()
@@ -1640,7 +1644,7 @@ function horizontalLoop(app, items, config) {
 
     function onMouseLeave(e) {
       if (!animation) return
-      if (!e.target.closest('[data-looper-item]')) return
+      if (!e.target.closest(ITEM_SELECTOR)) return
 
       if (hoverAnimation) {
         hoverAnimation.stop()
@@ -2038,7 +2042,7 @@ export default class Looper {
   init() {
     this.looperElements = Dom.all(this.opts.selector)
     this.looperElements.forEach((element, idx) => {
-      const items = Dom.all(element, '[data-panner-item], [data-looper-item]')
+      const items = Dom.all(element, ITEM_SELECTOR)
 
       if (!items.length) {
         return

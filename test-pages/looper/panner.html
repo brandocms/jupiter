@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Looper - Panner items</title>
+  <link rel="stylesheet" href="shared.css">
+  <style>
+    /* shared.css styles [data-looper-item]; give the legacy marker the same card */
+    [data-panner-item] {
+      flex-shrink: 0;
+      width: 300px;
+      height: 200px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 48px;
+      font-weight: 700;
+      color: white;
+      background: linear-gradient(135deg, #fdcb6e 0%, #e17055 100%);
+    }
+  </style>
+</head>
+<body>
+  <!-- Items marked with the older data-panner-item, as many sites still do -->
+  <div class="looper-container" data-testid="looper-panner" data-moonwalk-run="loop">
+    <div class="looper-wrapper" data-looper-container>
+      <div data-looper>
+        <a href="#1" data-panner-item>1</a>
+        <a href="#2" data-panner-item>2</a>
+        <a href="#3" data-panner-item>3</a>
+        <a href="#4" data-panner-item>4</a>
+        <a href="#5" data-panner-item>5</a>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initLooper } from './shared.js'
+    initLooper()
+  </script>
+</body>
+</html>
