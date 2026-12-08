@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Looper - Stack</title>
+  <link rel="stylesheet" href="shared.css">
+  <style>
+    body { padding: 32px 40px 80px; }
+    h1 { font-size: 22px; margin-bottom: 4px; }
+    .intro { color: #888; font-size: 14px; margin-bottom: 32px; max-width: 70ch; line-height: 1.5; }
+    .row { margin-bottom: 36px; }
+    .row-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 10px; }
+    .row-head h2 { font-size: 15px; font-weight: 700; letter-spacing: 0.02em; }
+    .row-head p { font-size: 13px; color: #888; }
+    .row-head code { color: #aab; font-size: 12px; }
+
+    [data-looper-item] {
+      width: 260px;
+      height: 170px;
+      font-size: 40px;
+      box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.8);
+    }
+    [data-looper-item]:hover { filter: none; }
+
+    .controls { justify-content: flex-start; margin-top: 12px; align-items: center; }
+    .controls button { padding: 8px 16px; font-size: 14px; }
+
+    .panel {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 10px 24px;
+      margin-top: 16px;
+      padding: 16px;
+      border: 1px solid #222;
+      border-radius: 10px;
+      font-size: 13px;
+    }
+    .panel label { display: grid; grid-template-columns: 80px 1fr 44px; gap: 8px; align-items: center; color: #aaa; }
+    .panel output { color: #fff; font-variant-numeric: tabular-nums; text-align: right; }
+    .panel select { background: #111; color: #fff; border: 1px solid #333; border-radius: 4px; padding: 3px; }
+    .panel pre { grid-column: 1 / -1; color: #9ab; font-size: 12px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Looper — stack effect</h1>
+  <p class="intro">
+    Items that reach an edge recede in behind their neighbour instead of sliding out of view.
+    Each row is a preset running on both edges. The playground at the bottom has every knob live.
+  </p>
+
+  <div id="rows"></div>
+
+  <script type="module">
+    import { Application, Looper, LooperStack, Moonwalk } from '../../src/index.js'
+
+    const ROWS = [
+      { id: 'tuck', title: 'tuck', desc: 'stops at the edge, shrinks a little, slides in behind. No fade.' },
+      { id: 'recede', title: 'recede', desc: 'stops, shrinks back and fades out as it is covered.' },
+      { id: 'drift', title: 'drift', desc: 'keeps drifting outwards slowly while shrinking and fading.' },
+      { id: 'deck', title: 'deck', desc: 'piles up into a visible stack, each layer smaller and peeking out.' },
+      { id: 'hinge', title: 'hinge', desc: 'a literal fold: hinges on the edge and turns away into the page.' },
+      { id: 'sink', title: 'sink', desc: 'shrinks and darkens into the background instead of fading.' },
+      { id: 'deck', title: 'deck + snap', desc: 'no crawl, snap and prev/next — slides stack up behind as you page.', snap: true },
+      { id: 'tuck', title: 'playground', desc: 'tune below', playground: true },
+      { id: null, title: 'plain', desc: 'no data-looper-stack — the effect leaves this one alone.' },
+    ]
+
+    const slug = s => s.replace(/[^a-z]+/g, '-')
+
+    const card = (n, i) => {
+      const h = (i * 47 + 220) % 360
+      return `<div data-looper-item style="background: linear-gradient(135deg, hsl(${h} 70% 62%), hsl(${(h + 40) % 360} 60% 42%));">${n}</div>`
+    }
+
+    document.getElementById('rows').innerHTML = ROWS.map((r, ri) => `
+      <section class="row" ${r.playground ? 'id="playground"' : ''}>
+        <div class="row-head"><h2>${r.title}</h2><p>${r.desc}</p></div>
+        <div class="looper-container" data-moonwalk-run="loop" data-testid="looper-stack-${slug(r.title)}">
+          <div class="looper-wrapper" data-looper-container>
+            <div data-looper ${r.id ? `data-looper-stack="${r.id}"` : ''} ${r.snap ? 'data-looper-snap data-looper-crawl="false"' : ''}>
+              ${[1, 2, 3, 4, 5, 6].map((n, i) => card(n, i + ri)).join('')}
+            </div>
+            ${r.snap ? `
+              <div class="controls">
+                <button data-panner-previous>Prev</button>
+                <span><span data-looper-slide-index></span> / <span data-looper-slide-count></span></span>
+                <button data-panner-next>Next</button>
+              </div>` : ''}
+          </div>
+        </div>
+      </section>
+    `).join('')
+
+    const app = new Application({ debug: true, respectReducedMotion: true })
+
+    new Looper(app, {
+      selector: '[data-moonwalk-run="loop"]',
+      crawl: true,
+      loop: true,
+      draggable: true,
+      speed: { sm: 0.3, lg: 0.6 },
+      snapDuration: 0.75,
+      snapBounce: 0.1,
+      effects: [new LooperStack()],
+    })
+
+    new Moonwalk(app, {
+      runs: {
+        loop: {
+          threshold: 0.0,
+          repeated: true,
+          callback: (element, repeated) => { if (repeated) element.$loop.play() },
+          onExit: element => element.$loop.pause(),
+        },
+      },
+    })
+
+    app.fadeIn()
+
+    // ── Playground ───────────────────────────────────────────────
+    const PARAMS = [
+      ['pin', 0, 1, 0.05],
+      ['scale', 0, 1, 0.01],
+      ['offset', -40, 60, 1],
+      ['rotate', 0, 90, 1],
+      ['perspective', 200, 2000, 50],
+      ['fadeFrom', 0, 4, 0.05],
+      ['fadeTo', 0, 4, 0.05],
+      ['dim', 0, 1, 0.05],
+      ['maxDepth', 0.2, 5, 0.1],
+      ['inset', -40, 200, 1],
+    ]
+    const PRESETS = ['tuck', 'recede', 'drift', 'deck', 'hinge', 'sink']
+
+    const section = document.getElementById('playground')
+    const panel = document.createElement('div')
+    panel.className = 'panel'
+    section.appendChild(panel)
+
+    const loopEl = section.querySelector('.looper-container')
+
+    function waitForLoop() {
+      return new Promise(resolve => {
+        const check = () => (loopEl.$loop?.effects?.length ? resolve(loopEl.$loop.effects[0]) : requestAnimationFrame(check))
+        check()
+      })
+    }
+
+    waitForLoop().then(stack => {
+      let state = stack.settings
+
+      const select = (name, options, value) =>
+        `<label>${name}<select data-key="${name}">${options.map(o => `<option ${o === value ? 'selected' : ''}>${o}</option>`).join('')}</select><span></span></label>`
+
+      const render = () => {
+        panel.innerHTML =
+          select('preset', PRESETS, state.__preset || 'tuck') +
+          select('ease', ['linear', 'out', 'inOut'], state.ease) +
+          select('edges', ['both', 'start', 'end'], state.edges) +
+          select('origin', ['edge', 'center'], state.origin) +
+          PARAMS.map(([k, min, max, step]) =>
+            `<label>${k}<input type="range" data-key="${k}" min="${min}" max="${max}" step="${step}" value="${state[k]}"><output>${state[k]}</output></label>`
+          ).join('') +
+          `<label>crawl<button data-toggle>pause</button><span></span></label>` +
+          `<pre></pre>`
+        dump()
+      }
+
+      const dump = () => {
+        const { __preset, ...opts } = state
+        panel.querySelector('pre').textContent = 'new LooperStack(' + JSON.stringify(opts) + ')'
+      }
+
+      panel.addEventListener('input', e => {
+        const key = e.target.dataset.key
+        if (!key) return
+        if (key === 'preset') {
+          stack.set(e.target.value)
+          state = { ...stack.settings, __preset: e.target.value }
+          render()
+          return
+        }
+        const value = e.target.type === 'range' ? parseFloat(e.target.value) : e.target.value
+        state = { ...state, [key]: value }
+        const out = e.target.parentNode.querySelector('output')
+        if (out) out.textContent = value
+        const { __preset, ...opts } = state
+        stack.set(opts)
+        dump()
+      })
+
+      let playing = true
+      panel.addEventListener('click', e => {
+        if (!e.target.matches('[data-toggle]')) return
+        playing = !playing
+        playing ? loopEl.$loop.play() : loopEl.$loop.pause()
+        e.target.textContent = playing ? 'pause' : 'play'
+      })
+
+      render()
+    })
+  </script>
+</body>
+</html>

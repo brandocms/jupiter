@@ -850,4 +850,111 @@ test.describe('Jupiter Looper Module', () => {
       expect(newState.position).not.toBe(initialState.position)
     })
   })
+
+  test.describe('Stack Effect', () => {
+    const SNAP = 'looper-stack-deck-snap'
+
+    test.beforeEach(async ({ page }) => {
+      await gotoLooper(page, 'stack', SNAP)
+    })
+
+    /**
+     * On the (non-crawling) snap row: switch to a preset, find the item resting
+     * at the start edge, move the row by `slots` slots and report that item
+     */
+    async function moveRestingItem(page, preset, slots) {
+      return page.locator(`[data-testid="${SNAP}"]`).evaluate(
+        async (el, [preset, slots]) => {
+          const loop = el.$loop
+          loop.effects[0].set(preset)
+          const nextFrame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+          await nextFrame()
+
+          const wrapper = el.querySelector('[data-looper-container]')
+          const edge = wrapper.getBoundingClientRect().left + parseFloat(getComputedStyle(wrapper).paddingLeft)
+          const items = Array.from(el.querySelectorAll('[data-looper-item]'))
+          const resting = items.find(
+            i => Math.abs(i.getBoundingClientRect().left - edge) < 1 && i.style.zIndex === ''
+          )
+          const slot = resting.offsetWidth + parseFloat(getComputedStyle(el.querySelector('[data-looper]')).gap)
+
+          loop.position.set(loop.position.get() + slot * slots)
+          await nextFrame()
+
+          const rect = resting.getBoundingClientRect()
+          return {
+            edge,
+            left: rect.left,
+            width: rect.width,
+            fullWidth: resting.offsetWidth,
+            zIndex: resting.style.zIndex,
+            transform: resting.style.transform,
+            visibility: resting.style.visibility,
+            opacity: resting.style.opacity,
+          }
+        },
+        [preset, slots]
+      )
+    }
+
+    test('applies only to loopers with data-looper-stack', async ({ page }) => {
+      const counts = await page.evaluate(() => ({
+        deck: document.querySelector('[data-testid="looper-stack-deck"]').$loop.effects.length,
+        plain: document.querySelector('[data-testid="looper-stack-plain"]').$loop.effects.length,
+        plainStyled: Array.from(
+          document.querySelectorAll('[data-testid="looper-stack-plain"] [data-looper-item]')
+        ).filter(i => i.style.zIndex || i.style.transformOrigin || i.style.visibility).length,
+      }))
+      expect(counts.deck).toBe(1)
+      expect(counts.plain).toBe(0)
+      expect(counts.plainStyled).toBe(0)
+    })
+
+    test('the attribute value picks the preset', async ({ page }) => {
+      const settings = await page.evaluate(() =>
+        ['tuck', 'deck', 'hinge'].map(
+          id => document.querySelector(`[data-testid="looper-stack-${id}"]`).$loop.effects[0].settings
+        )
+      )
+      expect(settings[0].offset).toBe(0)
+      expect(settings[1].maxDepth).toBe(3)
+      expect(settings[2].rotate).toBe(80)
+    })
+
+    test('tuck holds an item at the edge and shrinks it behind its neighbour', async ({ page }) => {
+      const r = await moveRestingItem(page, 'tuck', 0.5)
+      expect(Math.abs(r.left - r.edge)).toBeLessThan(1.5)
+      expect(r.width).toBeLessThan(r.fullWidth)
+      expect(r.width).toBeGreaterThan(r.fullWidth * 0.85)
+      expect(Number(r.zIndex)).toBeLessThan(0)
+      expect(r.visibility).toBe('')
+    })
+
+    test('an item past maxDepth is hidden', async ({ page }) => {
+      const r = await moveRestingItem(page, 'tuck', 1.5)
+      expect(r.visibility).toBe('hidden')
+    })
+
+    test('recede fades the item as it goes', async ({ page }) => {
+      const r = await moveRestingItem(page, 'recede', 0.5)
+      expect(Number(r.opacity)).toBeGreaterThan(0)
+      expect(Number(r.opacity)).toBeLessThan(1)
+    })
+
+    test('hinge turns the item away on rotateY', async ({ page }) => {
+      const r = await moveRestingItem(page, 'hinge', 0.3)
+      expect(r.transform).toContain('rotateY(')
+    })
+
+    test('destroy removes stack styles', async ({ page }) => {
+      await moveRestingItem(page, 'deck', 1.5)
+      const leftover = await page.locator(`[data-testid="${SNAP}"]`).evaluate(el => {
+        el.$loop.destroy()
+        return Array.from(el.querySelectorAll('[data-looper-item]')).filter(
+          i => i.style.zIndex || i.style.transformOrigin || i.style.visibility || i.style.opacity || i.style.filter
+        ).length
+      })
+      expect(leftover).toBe(0)
+    })
+  })
 })

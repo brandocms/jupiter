@@ -27,6 +27,7 @@ import Lazyload from './modules/Lazyload'
 import Lightbox from './modules/Lightbox'
 import Links from './modules/Links'
 import Looper from './modules/Looper'
+import LooperStack from './modules/LooperStack'
 import Marquee from './modules/Marquee'
 import MobileMenu from './modules/MobileMenu'
 import Moonwalk from './modules/Moonwalk'
@@ -72,6 +73,7 @@ export {
   Lightbox,
   Links,
   Looper,
+  LooperStack,
   Marquee,
   MobileMenu,
   Moonwalk,

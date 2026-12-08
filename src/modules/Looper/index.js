@@ -78,6 +78,10 @@ const DEFAULT_OPTIONS = {
   // Override to control the reveal animation yourself. Default fades in the wrapper.
   onReveal: null,
 
+  // Render effects, e.g. [new LooperStack({ preset: 'deck' })]. Each effect
+  // decides per looper whether it applies (LooperStack: data-looper-stack).
+  effects: [],
+
   selector: '[data-moonwalk-run="loop"]',
 }
 
@@ -444,10 +448,114 @@ function horizontalLoop(app, items, config) {
 
       // Only update DOM if offset changed
       if (newOffset !== itemWrapOffsets[i]) {
-        items[i].style.transform = newOffset !== 0 ? `translateX(${newOffset}px)` : 'none'
+        // Effects compose the wrap offset into their own transform
+        if (!activeEffects.length) {
+          items[i].style.transform = newOffset !== 0 ? `translateX(${newOffset}px)` : 'none'
+        }
         itemWrapOffsets[i] = newOffset
       }
     }
+  }
+
+  /**
+   * Render effects (e.g. LooperStack). Each active effect gets a callback per
+   * item per frame and adds to a shared style slot; the core composes the
+   * result with the item's wrap offset and writes it once, skipping writes
+   * when nothing changed.
+   *
+   *   item  { el, index, originalIndex, isClone, x, width, wrap }
+   *         x is the item's left edge relative to the track's content start
+   *         (where the first item rests), after wrapping and scrolling
+   *   style { transform, origin, opacity, zIndex, visibility, filter }
+   *         transforms from several effects are concatenated (after the wrap
+   *         translate), opacities multiplied, the rest is last-write-wins
+   *   view  { position, containerWidth, gap }
+   */
+  let activeEffects = []
+  let effectCache = [] // Last written style key per item
+  const effectItem = {}
+  const effectStyle = {}
+  const effectView = {}
+
+  function renderEffects(rawPos) {
+    if (!activeEffects.length) return
+
+    effectView.position = rawPos
+    effectView.containerWidth = containerWidth
+    effectView.gap = gap
+
+    for (let i = 0; i < items.length; i++) {
+      const el = items[i]
+      const wrap = itemWrapOffsets[i] || 0
+
+      effectItem.el = el
+      effectItem.index = i
+      effectItem.originalIndex = originalItemCount ? i % originalItemCount : i
+      effectItem.isClone = !!isCloneCache[i]
+      effectItem.x = offsetLefts[i] - startX + wrap - rawPos
+      effectItem.width = widths[i]
+      effectItem.wrap = wrap
+
+      effectStyle.transform = ''
+      effectStyle.origin = ''
+      effectStyle.opacity = 1
+      effectStyle.zIndex = ''
+      effectStyle.visibility = ''
+      effectStyle.filter = ''
+
+      for (let e = 0; e < activeEffects.length; e++) {
+        activeEffects[e].render(effectItem, effectStyle, effectView)
+      }
+
+      let transform = wrap !== 0 ? `translateX(${wrap}px)` : ''
+      if (effectStyle.transform) {
+        transform = transform ? `${transform} ${effectStyle.transform}` : effectStyle.transform
+      }
+      if (!transform) transform = shouldLoop ? 'none' : ''
+
+      const opacity = effectStyle.opacity < 1 ? effectStyle.opacity.toFixed(3) : ''
+      const zIndex = String(effectStyle.zIndex)
+
+      const key = `${transform}|${effectStyle.origin}|${opacity}|${zIndex}|${effectStyle.visibility}|${effectStyle.filter}`
+      if (effectCache[i] === key) continue
+      effectCache[i] = key
+
+      el.style.transform = transform
+      el.style.transformOrigin = effectStyle.origin
+      el.style.opacity = opacity
+      el.style.zIndex = zIndex
+      el.style.visibility = effectStyle.visibility
+      el.style.filter = effectStyle.filter
+    }
+  }
+
+  /**
+   * Attach the configured effects to this looper. An effect's attach() returns
+   * an instance ({ render, destroy? }) or null when it doesn't apply here.
+   */
+  function attachEffects() {
+    const ctx = {
+      el: config.looperEl || trackElement,
+      track: trackElement,
+      wrapper: config.wrapper,
+      items,
+      config,
+      invalidate() {
+        effectCache = []
+        renderEffects(position.get())
+      },
+    }
+
+    activeEffects = (config.effects || [])
+      .map(effect => {
+        try {
+          return effect && typeof effect.attach === 'function' ? effect.attach(ctx) : null
+        } catch (err) {
+          console.error('[Looper] Effect failed to attach', effect, err)
+          return null
+        }
+      })
+      .filter(instance => instance && typeof instance.render === 'function')
   }
 
   /**
@@ -479,6 +587,7 @@ function horizontalLoop(app, items, config) {
         // DEEP REFRESH: Reset wrap offset tracking (DOM transforms written by updateItemPositions init)
         itemWrapOffsets = []
       }
+      effectCache = []
 
       // Remeasure everything
       populateWidths()
@@ -518,6 +627,7 @@ function horizontalLoop(app, items, config) {
       // (frame.render is async so we must write DOM directly here)
       trackElement.style.transform = `translateX(${-restoredPos}px)`
       updateItemPositions(restoredPos)
+      renderEffects(restoredPos)
 
       // If snap is enabled, settle to nearest snap point
       if (config.snap && !config.crawl) {
@@ -570,6 +680,7 @@ function horizontalLoop(app, items, config) {
       populateSnapTimes()
       // Update positions based on current scroll
       updateItemPositions(position.get())
+      renderEffects(position.get())
     }
   }
 
@@ -697,6 +808,7 @@ function horizontalLoop(app, items, config) {
 
         // Wrap items based on raw position
         updateItemPositions(currentPos)
+        renderEffects(currentPos)
       }, true) // true = keep alive
 
       // Store unsubscribe function for cleanup
@@ -710,6 +822,7 @@ function horizontalLoop(app, items, config) {
       // Non-looping: simple position listener to update container transform
       positionUnsubscribe = position.on('change', latest => {
         trackElement.style.transform = `translateX(${-latest}px)`
+        renderEffects(latest)
       })
     }
 
@@ -805,8 +918,12 @@ function horizontalLoop(app, items, config) {
       }
     }
 
+    // Attach render effects (LooperStack etc.)
+    attachEffects()
+
     // Set initial position
     updateItemPositions(position.get())
+    renderEffects(position.get())
 
     // Center mode starts at the middle slide. Peek mode (which also sets
     // centerSlide) starts at the first slide: the viewport centres on the gap
@@ -1701,6 +1818,9 @@ function horizontalLoop(app, items, config) {
     isReversed: config.reversed,
     isLooping: shouldLoop,
 
+    /** Active render effect instances on this looper */
+    get effects() { return activeEffects.slice() },
+
     play() {
       if (!shouldLoop && config.crawl && startPingPongCrawl) {
         // Non-looping: start ping-pong crawl
@@ -1875,9 +1995,21 @@ function horizontalLoop(app, items, config) {
       dragSurface.style.touchAction = ''
       dragSurface.style.cursor = ''
 
-      // Clear item wrap transforms
+      // Detach render effects
+      activeEffects.forEach(instance => {
+        if (typeof instance.destroy === 'function') instance.destroy()
+      })
+      activeEffects = []
+      effectCache = []
+
+      // Clear item wrap transforms (and effect styles)
       items.forEach(item => {
         item.style.transform = ''
+        item.style.transformOrigin = ''
+        item.style.opacity = ''
+        item.style.zIndex = ''
+        item.style.visibility = ''
+        item.style.filter = ''
       })
 
       // Destroy position value
@@ -1996,6 +2128,8 @@ export default class Looper {
           crawl: shouldCrawl,
           autoplayInterval,
           endAlignment,
+          looperEl,
+          effects: this.opts.effects || [],
           ease: this.opts.ease,
           throwResistance: this.opts.throwResistance,
           throwPower: this.opts.throwPower,
