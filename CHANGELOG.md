@@ -1,3 +1,7 @@
+#### 5.0.0-beta.26
+
+- Looper: items marked `data-panner-item` now get the hover slow-down and ignore the pointer while the row is dragged, like `data-looper-item`. Looper took either marker as an item, but the hover handlers and the injected `.looper-dragging` style only looked for `data-looper-item`. On rows built from `data-panner-item`, hovering a card never eased the crawl to `ease.mouseOver.speed`, and cards kept taking pointer events mid-drag, so their hover states flickered as they passed under the pointer. Both markers now share one selector
+
 #### 5.0.0-beta.25
 
 - Looper: new `effects` option, a render hook for per-item effects. Each effect is attached to every looper and decides per looper whether it applies. It then gets a callback per item per frame with the item's position relative to the edges, and returns extra transform / opacity / z-index / visibility / filter. Looper composes that with its own wrap offset and writes each item once per frame, skipping unchanged items. Runs in looping and non-looping rows. `loop.effects` lists the active instances. Experimental until a second effect has used it
