@@ -25,6 +25,7 @@
     "types": "tsc",
     "verify:package": "bash scripts/verify-package.sh",
     "size": "bash scripts/verify-package.sh --size",
+    "benchmark:render": "node scripts/render-benchmark.mjs",
     "playwright": "playwright test --project=chromium  --reporter line",
     "playwright:ui": "playwright test --ui",
     "playwright:report": "playwright show-report",

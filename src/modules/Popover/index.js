@@ -173,7 +173,7 @@ export default class Popover {
     const top = Math.max(0, Math.min(position.top, window.innerHeight - popoverHeight))
     const left = Math.max(0, Math.min(position.left, window.innerWidth - popoverWidth))
     if (shouldAnimate && this.isVisible) {
-      animateStyles(this.popover, { top, left }, { duration: this.opts.followSpeed, ease: 'easeOut' })
+      animateStyles(this.popover, { top: top + 'px', left: left + 'px' }, { duration: this.opts.followSpeed })
     } else {
       this.popover.style.top = top + 'px'
       this.popover.style.left = left + 'px'

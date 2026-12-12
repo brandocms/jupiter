@@ -1,10 +1,12 @@
 // The package check supplies a temporary consumer with the npm tarball installed.
-import { stat, writeFile } from 'node:fs/promises'
+import { realpath, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
 import { build } from 'vite'
 
-const [consumer, tarball] = process.argv.slice(2)
+const [directory, tarball] = process.argv.slice(2)
+// Rollup resolves symlinks in module IDs, including macOS temporary directories.
+const consumer = await realpath(directory)
 const entry = path.join(consumer, 'entry.js')
 const measurements = []
 

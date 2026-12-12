@@ -1,5 +1,5 @@
 import { animate, motionValue } from 'motion'
-import _defaultsDeep from 'lodash.defaultsdeep'
+import applyDefaults from '../../utils/applyDefaults'
 import Dom from '../Dom'
 import { set, clearProps } from '../../utils/motion-helpers'
 
@@ -38,7 +38,7 @@ const DEFAULT_OPTIONS = {
 
 export default class Marquee {
   constructor(app, el, opts) {
-    this.opts = _defaultsDeep(opts, DEFAULT_OPTIONS)
+    this.opts = applyDefaults(opts, DEFAULT_OPTIONS)
     this.app = app
     this.elements = {}
     this.elements.$el = el

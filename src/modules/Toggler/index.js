@@ -1,6 +1,22 @@
 import { find, all } from '../Dom/query'
 import animateStyles from '../../utils/animateStyles'
 
+// Measure the whole group before starting any of its staggered animations.
+// The final panel finishes last, so a single promise covers the group.
+function animateHeight(panels, opening) {
+  const heights = panels.map(el => el.scrollHeight + 'px')
+  let last
+  panels.forEach((el, index) => {
+    const height = opening ? ['0px', heights[index]] : [heights[index], '0px']
+    last = animateStyles(el, { height }, {
+      duration: opening ? 0.3 : 0.25,
+      ease: opening ? 'easeInOut' : 'easeOut',
+      delay: index * 0.1,
+    })
+  })
+  return last?.finished
+}
+
 /**
  * Toggler component for show/hide functionality
  * Uses [data-toggle-trigger] for the toggle button and [data-toggle-content] for toggleable content
@@ -83,8 +99,6 @@ export default class Toggler {
       this.content.forEach(el => {
         el.style.height = '0'
         el.style.display = 'block'
-        // Force layout reflow to ensure 0 height is applied
-        el.offsetHeight
       })
 
       this.el.classList.add('open')
@@ -92,36 +106,15 @@ export default class Toggler {
         this.onBeforeOpen(this, this.getGroupIndex())
       }
 
-      // Animate each content element with stagger
-      const animations = []
-      this.content.forEach((el, index) => {
-        // Measure the actual height now
-        const targetHeight = el.scrollHeight
-
-        animations.push(
-          animateStyles(el, { height: [0, targetHeight + 'px'] }, {
-            ease: 'easeInOut',
-            delay: index * 0.1
-          })
-        )
+      animateHeight(this.content, true)?.then(completed => {
+        if (completed === false || !this.open) return
+        for (const el of this.content) {
+          el.style.height = 'auto'
+          el.removeAttribute('data-toggle-hidden')
+          el.setAttribute('data-toggle-visible', '')
+        }
+        this.onOpen?.(this, this.getGroupIndex())
       })
-
-      // Wait for the last animation to complete
-      const lastAnimation = animations[animations.length - 1]
-      if (lastAnimation) {
-        lastAnimation.finished.then(() => {
-          if (!this.open) return
-          // Set height to auto for responsiveness
-          this.content.forEach(el => {
-            el.style.height = 'auto'
-            el.removeAttribute('data-toggle-hidden')
-            el.setAttribute('data-toggle-visible', '')
-          })
-          if (this.onOpen) {
-            this.onOpen(this, this.getGroupIndex())
-          }
-        })
-      }
     } else {
       if (this.triggerIcon) {
         this.triggerIcon.classList.toggle('active')
@@ -136,15 +129,8 @@ export default class Toggler {
   }
 
   collapse() {
-    const heights = this.content.map(el => el.scrollHeight)
-    const animations = this.content.map((el, index) =>
-      animateStyles(el, { height: [heights[index] + 'px', '0px'] }, {
-        duration: 0.25, ease: 'easeOut', delay: index * 0.1
-      })
-    )
-    const last = animations[animations.length - 1]
-    last?.finished.then(() => {
-      if (this.open) return
+    animateHeight(this.content, false)?.then(completed => {
+      if (completed === false || this.open) return
       this.el.classList.remove('open')
       for (const el of this.content) {
         el.style.display = 'none'

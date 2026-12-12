@@ -1,3 +1,12 @@
+#### Unreleased
+
+- Looper now ends a drag when the mouse button is released outside the browser, the window loses focus or the browser drops pointer capture. Returning with the button up no longer pulls the row along or blocks the next click. Snap rows settle on the nearest card if the release was missed.
+- Plain looping rows and LooperStack skip idle frames. Custom effects still run continuously by default and can opt into `renderOnChange`.
+- Looper reuses the original cards when a row is wide enough. It measures the visible wrapper and column gaps on resize and manual refresh, keeps paused rows paused and handles jumps across multiple cycles.
+- Named imports load less JavaScript. Modules apply their own option defaults, while the public `_defaultsDeep` helper retains Lodash compatibility. Popup, Popover and Toggler use Web Animations and load Motion on demand in browsers that need it.
+- EqualHeightElements, EqualHeightImages and Toggler batch layout measurements. Interrupting a native Toggler transition no longer fires a stale completion callback.
+- Run `yarn benchmark:render` to compare standalone builds in Chromium. `yarn size` now handles symlinked temporary directories.
+
 #### 5.0.0-beta.26
 
 - Looper: items marked `data-panner-item` now get the hover slow-down and ignore the pointer while the row is dragged, like `data-looper-item`. Looper took either marker as an item, but the hover handlers and the injected `.looper-dragging` style only looked for `data-looper-item`. On rows built from `data-panner-item`, hovering a card never eased the crawl to `ease.mouseOver.speed`, and cards kept taking pointer events mid-drag, so their hover states flickered as they passed under the pointer. Both markers now share one selector

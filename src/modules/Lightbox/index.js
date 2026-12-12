@@ -1,7 +1,7 @@
 import { animate } from 'motion'
-import _defaultsDeep from 'lodash.defaultsdeep'
+import { applyNestedDefaults } from '../../utils/applyDefaults'
 import imageIsLoaded from '../../utils/imageIsLoaded'
-import Dom from '../Dom'
+import { find } from '../Dom/query'
 import { set, PausedTimeline } from '../../utils/motion-helpers'
 
 /**
@@ -165,7 +165,7 @@ export default class Lightbox {
    */
   constructor(app, opts = {}) {
     this.app = app
-    this.opts = _defaultsDeep(opts, DEFAULT_OPTIONS)
+    this.opts = applyNestedDefaults(opts, DEFAULT_OPTIONS)
     this.lightboxes = document.querySelectorAll('[data-lightbox]')
     this.elements = {}
     this.imgAlts = []
@@ -188,7 +188,7 @@ export default class Lightbox {
         lightbox.getAttribute('data-lightbox-section') || 'general'
       let trigger = lightbox
       if (this.opts.trigger) {
-        trigger = Dom.find(lightbox, this.opts.trigger) || lightbox
+        trigger = find(lightbox, this.opts.trigger) || lightbox
       }
 
       if (!Object.prototype.hasOwnProperty.call(this.sections, section)) {

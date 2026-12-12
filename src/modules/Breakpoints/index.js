@@ -1,4 +1,4 @@
-import _defaultsDeep from 'lodash.defaultsdeep'
+import { applyNestedDefaults } from '../../utils/applyDefaults'
 import * as Events from '../../events'
 
 /**
@@ -38,7 +38,7 @@ export default class Breakpoints {
     this.mediaQueries = {}
     this.listeners = new AbortController()
     this.mediaCleanups = []
-    this.opts = _defaultsDeep(opts, DEFAULT_OPTIONS)
+    this.opts = applyNestedDefaults(opts, DEFAULT_OPTIONS)
     this.currentBreakpoint = null
     this.initialized = false
     window.addEventListener(Events.APPLICATION_PRELUDIUM, () => {

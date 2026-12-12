@@ -1,5 +1,5 @@
 import { animate, stagger } from 'motion'
-import _defaultsDeep from 'lodash.defaultsdeep'
+import applyDefaults from '../../utils/applyDefaults'
 import * as Events from '../../events'
 import { set, clearProps } from '../../utils/motion-helpers'
 
@@ -113,7 +113,7 @@ export default class MobileMenu {
    */
   constructor(app, opts = {}) {
     this.app = app
-    this.opts = _defaultsDeep(opts, DEFAULT_OPTIONS)
+    this.opts = applyDefaults(opts, DEFAULT_OPTIONS)
 
     this.open = false
     this.header = document.querySelector('header')

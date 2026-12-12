@@ -1,4 +1,4 @@
-import _defaultsDeep from 'lodash.defaultsdeep'
+import { applyNestedDefaults } from '../../utils/applyDefaults'
 import rafCallback from '../../utils/rafCallback'
 import prefersReducedMotion from '../../utils/prefersReducedMotion'
 import zoom from '../../utils/zoom'
@@ -6,58 +6,34 @@ import * as Events from '../../events'
 import Breakpoints from '../Breakpoints'
 import FeatureTests from '../FeatureTests'
 import Fontloader from '../Fontloader'
-import Dom from '../Dom'
-import { set, clearProps } from '../../utils/motion-helpers'
+import { find } from '../Dom/query'
+
+function restoreVisibility() {
+  const fader = document.querySelector('#fader')
+  if (fader) Object.assign(fader.style, { opacity: '0', visibility: 'hidden', display: 'none' })
+  for (const el of document.querySelectorAll('[data-fader]')) {
+    el.style.opacity = '0'
+    el.style.visibility = 'hidden'
+  }
+
+  document.body.style.opacity = ''
+  document.body.classList.remove('unloaded')
+  for (const selector of ['header[data-nav]', 'main', 'footer']) {
+    const el = document.querySelector(selector)
+    if (el) {
+      el.style.opacity = ''
+      el.style.transform = ''
+    }
+  }
+}
 
 window.addEventListener('pageshow', event => {
-  // Fix for hash anchor navigation issues
-  // When navigating to a page with #anchor, ensure overlay is removed and content is visible
-  const hasHash = window.location.hash
-  const needsFix = event.persisted || hasHash
-
-  if (needsFix) {
-    // Use setTimeout to ensure this runs after any initialization
-    const fixVisibility = () => {
-      const f = document.querySelector('#fader')
-      if (f) {
-        // Force remove the fader (autoAlpha: 0 = opacity: 0 + visibility: hidden)
-        set(f, { opacity: 0, display: 'none' })
-        f.style.visibility = 'hidden'
-      }
-
-      const dataFaders = document.querySelectorAll('[data-fader]')
-      if (dataFaders.length) {
-        // autoAlpha: 0 = opacity: 0 + visibility: hidden
-        set(dataFaders, { opacity: 0 })
-        dataFaders.forEach(el => (el.style.visibility = 'hidden'))
-      }
-
-      // Clear all opacity/transform issues
-      clearProps(document.body, ['opacity'])
-      document.body.classList.remove('unloaded')
-
-      // Ensure navigation is visible
-      const $nav = Dom.find('header[data-nav]')
-      if ($nav) clearProps($nav, ['opacity', 'transform'])
-
-      // Ensure main is visible
-      const $main = Dom.find('main')
-      if ($main) clearProps($main, ['opacity', 'transform'])
-
-      // Ensure footer is visible
-      const $footer = Dom.find('footer')
-      if ($footer) clearProps($footer, ['opacity', 'transform'])
-    }
-
-    // Execute immediately for bfcache
-    if (event.persisted) {
-      fixVisibility()
-    } else if (hasHash) {
-      // For hash navigation, delay slightly to ensure it runs after initialization attempts
-      setTimeout(fixVisibility, 100)
-      // Also run again after a longer delay as a failsafe
-      setTimeout(fixVisibility, 500)
-    }
+  if (event.persisted) {
+    restoreVisibility()
+  } else if (window.location.hash) {
+    // Hash navigation can race both initialization and the initial fade.
+    setTimeout(restoreVisibility, 100)
+    setTimeout(restoreVisibility, 500)
   }
 })
 
@@ -75,18 +51,6 @@ const DEFAULT_OPTIONS = {
     'textarea',
     'iframe', // , 'video'?
   ],
-
-  breakpointConfig: {
-    breakpoints: [
-      'iphone',
-      'mobile',
-      'ipad_portrait',
-      'ipad_landscape',
-      'desktop_md',
-      'desktop_lg',
-      'desktop_xl',
-    ],
-  },
 
   bindScroll: true,
   bindResize: true,
@@ -162,14 +126,19 @@ export default class Application {
       scrollDirection: null,
     }
 
-    // Special handling for breakpointConfig to avoid array merging
-    const breakpointConfig = opts.breakpointConfig
-    delete opts.breakpointConfig
-
-    this.opts = _defaultsDeep(opts, DEFAULT_OPTIONS)
-
-    // Restore breakpointConfig, using provided config or default
-    this.opts.breakpointConfig = breakpointConfig || DEFAULT_OPTIONS.breakpointConfig
+    this.opts = applyNestedDefaults(opts, DEFAULT_OPTIONS)
+    // A custom config replaces the whole application breakpoint list.
+    this.opts.breakpointConfig ||= {
+      breakpoints: [
+        'iphone',
+        'mobile',
+        'ipad_portrait',
+        'ipad_landscape',
+        'desktop_md',
+        'desktop_lg',
+        'desktop_xl',
+      ],
+    }
 
     this.focusableSelectors = this.opts.focusableSelectors
     this.browser = null
@@ -287,7 +256,7 @@ export default class Application {
         this._zoomSVG = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
         this._zoomSVG.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
         this._zoomSVG.setAttribute('version', '1.1')
-        set(this._zoomSVG, { display: 'none' })
+        this._zoomSVG.style.display = 'none'
         document.body.appendChild(this._zoomSVG)
         this._initialZoom = this._zoomSVG.currentScale
         break
@@ -410,10 +379,8 @@ export default class Application {
     this.previousPadding = this._scrollPaddedElements.map(el => el.style.paddingRight)
     window.dispatchEvent(ev)
     this.SCROLL_LOCKED = true
-    set(document.body, { overflow: 'hidden' })
-    set(this._scrollPaddedElements, {
-      paddingRight: `${currentScrollbarWidth}px`,
-    })
+    document.body.style.overflow = 'hidden'
+    for (const el of this._scrollPaddedElements) el.style.paddingRight = currentScrollbarWidth + 'px'
     document.addEventListener('touchmove', this.scrollVoid, false)
   }
 
@@ -424,7 +391,7 @@ export default class Application {
     const ev = new window.CustomEvent(Events.APPLICATION_SCROLL_RELEASED, { detail: this })
     window.dispatchEvent(ev)
     this.SCROLL_LOCKED = false
-    set(document.body, { overflow: defaultOverflow })
+    document.body.style.overflow = defaultOverflow
     this._scrollPaddedElements.forEach((el, i) => { el.style.paddingRight = this.previousPadding[i] })
     document.removeEventListener('touchmove', this.scrollVoid, false)
   }
@@ -516,7 +483,7 @@ export default class Application {
   }
 
   hardScrollTo(target) {
-    const element = Dom.find(target)
+    const element = find(target)
     if (element) {
       element.scrollIntoView()
     }
@@ -538,7 +505,7 @@ export default class Application {
    * currently a scrollbar or not
    */
   getScrollBarWidth() {
-    if (!this.SCROLLBAR_WIDTH) {
+    if (this.SCROLLBAR_WIDTH === null) {
       // Creating invisible container
       const outer = document.createElement('div')
       outer.style.visibility = 'hidden'
@@ -564,7 +531,7 @@ export default class Application {
   hacks() {
     if (this.opts.disableWebpSafari) {
       if (this.browser === 'safari') {
-        const webps = Dom.all('source[type="image/webp"]')
+        const webps = document.querySelectorAll('source[type="image/webp"]')
         for (let i = 0; i < webps.length; i += 1) {
           webps[i].remove()
         }
@@ -633,7 +600,7 @@ export default class Application {
   }
 
   _getBaseVW() {
-    const fontBasePx = Dom.getCSSVar('--font-base-px')
+    const fontBasePx = getComputedStyle(this.root).getPropertyValue('--font-base-px').trim()
     const fontBase = parseFloat(fontBasePx, 10)
     const innerWidth = window.innerWidth
     return `${(fontBase / innerWidth) * 100}vw`
@@ -660,7 +627,7 @@ export default class Application {
     this.setFontBaseVw()
 
     this.size.devicePixelRatio = window.devicePixelRatio
-    this.size.container = Dom.getCSSVar('--container-padding')
+    this.size.container = getComputedStyle(this.root).getPropertyValue('--container-padding').trim()
     this.size.width = window.innerWidth
     this.size.height = window.innerHeight
     this.position.top = window.pageYOffset
@@ -708,11 +675,12 @@ export default class Application {
 
   setScrollHeight() {
     const root = this.root
-    root.style.setProperty('--scroll-h', `${document.body.scrollHeight}px`)
+    this.size.scrollHeight = document.body.scrollHeight
+    root.style.setProperty('--scroll-h', `${this.size.scrollHeight}px`)
   }
 
   onBreakpointChanged() {
-    this.size.container = Dom.getCSSVar('--container-padding')
+    this.size.container = getComputedStyle(this.root).getPropertyValue('--container-padding').trim()
   }
 
   /**
@@ -726,7 +694,6 @@ export default class Application {
 
     this.size.width = window.innerWidth
     this.size.height = window.innerHeight
-    this.size.scrollHeight = document.body.scrollHeight
     this.size.devicePixelRatio = window.devicePixelRatio
 
     this.updateZoom(dimsChanged, dprDelta)
@@ -822,7 +789,7 @@ export default class Application {
     this.debugOverlay.addEventListener('click', this.toggleDebug.bind(this), { signal: this.listeners.signal })
 
     const userAgent = this.debugOverlay.querySelector('.user-agent')
-    set(userAgent, { display: 'none' })
+    userAgent.style.display = 'none'
     userAgent.innerHTML = `<b>&rarr; ${this.userAgent}</b> >> <span>KOPIER</span>`
 
     const span = userAgent.querySelector('span')
@@ -872,7 +839,7 @@ ${JSON.stringify(this.featureTests.results, undefined, 2)}
   setupGridoverlay() {
     const gridKeyPressed = event => {
       if (event.keyCode !== 71 || !event.ctrlKey) return
-      const guides = Dom.find('.dbg-grid')
+      const guides = find('.dbg-grid')
       if (guides) {
         import('./debug').then(({ animateDebugGrid }) => {
           if (!this.listeners.signal.aborted) return animateDebugGrid(guides)

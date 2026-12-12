@@ -1,7 +1,7 @@
-import { nearestSnap, stretch, unstretch, stretchRate } from './geometry'
 import { animate, motionValue, frame, cancelFrame } from 'motion'
-import _defaultsDeep from 'lodash.defaultsdeep'
-import Dom from '../Dom'
+import { nearestSnap, stretch, unstretch, stretchRate } from './geometry'
+import { applyNestedDefaults } from '../../utils/applyDefaults'
+import { find, all } from '../Dom/query'
 import prefersReducedMotion from '../../utils/prefersReducedMotion'
 
 /**
@@ -18,6 +18,7 @@ function symmetricMod(value, base) {
 
 // Named constants (M5)
 const CLONE_BUFFER_MULTIPLIER = 2.5
+const CLONE_ITEM_BUDGET = 256
 const MIN_CRAWL_SPEED = 0.001
 const PING_PONG_PAUSE_MS = 200
 const VELOCITY_WINDOW_MS = 150
@@ -116,44 +117,37 @@ function horizontalLoop(app, items, config) {
   // State
   let curIndex = 0
   let totalWidth = 0
-  let originalItemsWidth = 0 // Width of ONLY original items (for wrapping)
+  let originalItemsWidth = 0 // Width of one cycle, excluding clones
   let pixelsPerSecond = (config.speed || 1) * 100
   let animation = null
   let position = motionValue(0) // Source of truth for position (raw, unbounded)
-  let originalItemCount = 0 // Track count of ORIGINAL items (before clones)
+  const originalItemCount = items.length
   let maxScrollPosition = 0 // For non-looping: max scroll where last item is at right edge
 
   // Cached measurements
   let widths = []
-  let xPercents = []
+  const translations = []
   let times = []
   let startX = 0
   let gap = 0 // CSS gap between items
   let offsetLefts = [] // Cache offsetLeft values to avoid layout thrashing
   let containerWidth = 0 // Cache container width to avoid layout reads on every frame
   let itemWrapOffsets = [] // Cache current wrap offset for each item
-  let isCloneCache = [] // Cache which items are clones (avoid hasAttribute checks)
-  let itemsHaveTransforms = null // Cache whether any original items have CSS transforms (H5)
+  let itemsHaveTransforms = false
 
   // Drag state and cleanup handlers
   let dragState = {}
-  let isDragging = false  // Track if user is actively dragging (for wrap detection guard)
   let speedRampAnimation = null // Track speed ramp animation
   let inertiaAnimation = null // Track inertia animation
   let snapAnimation = null // Track snap animation
   let navAnimation = null // Track navigation animation (next/previous/toIndex)
   let positionUnsubscribe = null // Track position listener for cleanup
-  let renderUnsubscribe = null // Track frame.render loop for cleanup
   let indexUnsubscribe = null // Track index display position listener (C3)
   let pingPongTimeout = null // Track ping-pong pause timeout (C4)
   let resumeCrawlGeneration = 0 // Generation counter for resumeCrawl race condition (C7)
   let hoverCleanup = null // Track hover effects cleanup function (C1/C9)
   let startPingPongCrawl = null // Closure-scoped ping-pong starter (M2)
   let indexSetByNav = false // True when curIndex was set by toIndex, cleared on drag
-
-  // Scroll direction tracking for wrap logic
-  let scrollDirection = 0 // -1 = backward, 0 = neutral, 1 = forward
-  let lastPositionForDirection = 0
 
   // Display elements for index/count
   let indexElements = []
@@ -179,72 +173,32 @@ function horizontalLoop(app, items, config) {
   const dragSurface =
     (container === trackElement ? config.wrapper : container) || container
 
-  /**
-   * Measure total width of all items as currently laid out
-   * @returns {number} Total width in pixels
-   */
-  function getTotalWidthOfItems() {
-    if (!items.length) return 0
+  /** Measure first, then add complete cycles only if wrapping needs them. */
+  function measureTrack() {
+    populateWidths()
+    if (!shouldLoop || containerWidth <= 0 || totalWidth <= 0) return
 
-    const first = items[0]
-    const last = items[items.length - 1]
+    // Even the widest card must clear the viewport before wrapping backwards.
+    let widest = 0
+    for (let i = 0; i < originalItemCount; i++) widest = Math.max(widest, widths[i])
+    const minRequiredWidth = Math.max(
+      containerWidth * CLONE_BUFFER_MULTIPLIER + widest,
+      2 * (containerWidth + widest)
+    )
 
-    // Get measurements
-    const startX = first.offsetLeft
-    const lastRect = last.getBoundingClientRect()
-    const lastWidth = lastRect.width
+    // A long row can wrap its originals without copying the entire DOM.
+    // Effects can pull offscreen cards back into view, so retain their buffer.
+    const minSets = config.effects?.length ? 3 : 1
+    // Limit total DOM growth across resizes. A tiny row can need many cycles
+    // to fill a desktop viewport, even with only one or two cards per cycle.
+    const maxSets = Math.max(3, 1 + Math.floor(CLONE_ITEM_BUDGET / originalItemCount))
+    let sets = items.length / originalItemCount
+    let cycleWidth = originalItemsWidth
 
-    // Use cached gap, or calculate if not yet cached
-    if (gap === 0) {
-      gap = parseFloat(getComputedStyle(container).gap) || 0
-    }
-
-    // Calculate total including gaps and padding
-    // Total = sum of item widths + gaps between items + paddingRight + trailing gap
-    const totalWidth =
-      last.offsetLeft + lastWidth - startX + (parseFloat(config.paddingRight) || 0) + gap
-
-    return totalWidth
-  }
-
-  /**
-   * Replicate items until total width >= container width + buffer
-   * Fixes exponential duplication bug from original
-   */
-  function replicateItemsIfNeeded() {
-    if (!shouldLoop) {
-      return
-    }
-
-    const containerWidth = container.offsetWidth
-    let totalWidth = getTotalWidthOfItems()
-
-    // Safety: bail if no layout yet
-    if (containerWidth === 0 || totalWidth === 0) {
-      return
-    }
-
-    // Calculate minimum width needed for seamless looping
-    // We need enough width so that when an item exits one side, there are always
-    // enough items on the other side to fill the viewport without visible gaps
-    const firstItemWidth = items[0].offsetWidth
-    const lastItemWidth = items[items.length - 1].offsetWidth
-    const maxItemWidth = Math.max(firstItemWidth, lastItemWidth)
-
-    // Use 2.5x container width to ensure plenty of buffer for wrapping
-    // This prevents items from visibly moving to the back before they're off-screen
-    const minRequiredWidth = containerWidth * CLONE_BUFFER_MULTIPLIER + maxItemWidth
-
-    // Store original count to prevent exponential growth
-    const originalItemCount = items.length
-    const maxReplications = 10
-    let count = 0
-    let cycleWidth = totalWidth - (parseFloat(config.paddingRight) || 0)
-
-    // Estimate from one cycle, then verify against layout for flexible or lazy items.
-    while (count < maxReplications && (count < 2 || totalWidth < minRequiredWidth)) {
-      const missing = Math.ceil((minRequiredWidth - totalWidth) / (cycleWidth || totalWidth))
-      const copies = Math.min(maxReplications - count, Math.max(2 - count, 1, missing))
+    // Resize may add more copies. Always clone originals, never past copies.
+    while (sets < maxSets && (sets < minSets || totalWidth < minRequiredWidth)) {
+      const missing = Math.ceil((minRequiredWidth - totalWidth) / cycleWidth)
+      const copies = Math.min(maxSets - sets, Math.max(minSets - sets, 1, missing))
       const batch = document.createDocumentFragment()
       const firstClone = items.length
       for (let set = 0; set < copies; set++) {
@@ -255,16 +209,20 @@ function horizontalLoop(app, items, config) {
           items.push(clone)
         }
       }
-      container.appendChild(batch)
+      trackElement.appendChild(batch)
       if (app?.lazyload?.forceLoad) {
         for (let i = firstClone; i < items.length; i++) app.lazyload.forceLoad(items[i], { reveal: false })
       }
-      const width = getTotalWidthOfItems()
-      if (width <= totalWidth) break
-      cycleWidth = (width - totalWidth) / copies
-      totalWidth = width
-      count += copies
+      const previousWidth = totalWidth
+      populateWidths()
+      if (totalWidth <= previousWidth) break
+      cycleWidth = (totalWidth - previousWidth) / copies
+      sets += copies
     }
+  }
+
+  function contentWidth(el, style = getComputedStyle(el)) {
+    return el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
   }
 
   /**
@@ -272,63 +230,41 @@ function horizontalLoop(app, items, config) {
    * Batched to avoid layout thrashing
    */
   function populateWidths() {
-    // Cache CSS gap (only changes on resize)
-    gap = parseFloat(getComputedStyle(container).gap) || 0
+    // The track owns the spacing. The stationary wrapper bounds the visible
+    // area even when a max-content track grows as we append copies.
+    const trackStyle = getComputedStyle(trackElement)
+    gap = parseFloat(trackStyle.columnGap) || 0
+    if (trackStyle.columnGap.endsWith('%')) {
+      gap *= contentWidth(trackElement, trackStyle) / 100
+    }
 
     items.forEach((el, i) => {
       // Cache offsetLeft for all items (needed for positioning calculations)
       offsetLefts[i] = el.offsetLeft
 
-      // For clones, copy width from corresponding original item (avoid getBoundingClientRect)
-      // Clones are exact copies so they have the same dimensions
-      if (isCloneCache[i]) {
-        const originalIndex = i % originalItemCount
-        widths[i] = widths[originalIndex]
-        xPercents[i] = 0 // Clones don't have any initial transform
-      } else {
-        // For original items, measure actual dimensions
-        const rect = el.getBoundingClientRect()
-        widths[i] = rect.width
+      if (i >= originalItemCount) {
+        widths[i] = widths[i % originalItemCount]
+        return
+      }
 
-        // Check transforms only if items have them (H5)
-        // Check once at first call, cache for subsequent calls
-        if (itemsHaveTransforms === null) {
-          itemsHaveTransforms = items.slice(0, originalItemCount || items.length).some(item => {
-            const t = window.getComputedStyle(item).transform
-            return t && t !== 'none'
-          })
-        }
-
-        if (itemsHaveTransforms) {
-          const computedStyle = window.getComputedStyle(el)
-          const transform = computedStyle.transform
-          let currentX = 0
-
-          if (transform && transform !== 'none') {
-            const matrix = new DOMMatrix(transform)
-            currentX = matrix.m41
-          }
-
-          xPercents[i] = (currentX / widths[i]) * 100
-        } else {
-          xPercents[i] = 0
-        }
+      widths[i] = el.getBoundingClientRect().width
+      if (itemsHaveTransforms) {
+        const transform = getComputedStyle(el).transform
+        translations[i] = transform === 'none' ? 0 : new DOMMatrix(transform).m41
       }
     })
 
     // Update startX and cache container width
-    startX = items[0].offsetLeft
-    containerWidth = container.offsetWidth // Cache once here instead of reading every frame
-    totalWidth = getTotalWidthOfItems()
+    startX = offsetLefts[0]
+    containerWidth = shouldLoop && container === trackElement && config.wrapper
+      ? contentWidth(config.wrapper)
+      : container.offsetWidth
+    const last = items.length - 1
+    totalWidth = offsetLefts[last] + widths[last] - startX + gap + (parseFloat(config.paddingRight) || 0)
 
-    // Calculate width of ONLY original items (for wrapping distance)
-    // This is the distance from first item to first clone
-    if (originalItemCount > 0 && items.length > originalItemCount) {
-      originalItemsWidth = items[originalItemCount].offsetLeft - items[0].offsetLeft // + gap
-    } else {
-      // No clones yet, use totalWidth
-      originalItemsWidth = totalWidth
-    }
+    originalItemsWidth = items.length > originalItemCount
+      ? offsetLefts[originalItemCount] - startX
+      : totalWidth
 
     // Calculate max scroll for non-looping based on endAlignment
     if (!shouldLoop && originalItemCount > 0) {
@@ -368,39 +304,14 @@ function horizontalLoop(app, items, config) {
   /**
    * Calculate snap position for an item (M4 - shared between loop and non-loop paths)
    */
-  function calculateSnapPos(item, i) {
-    const curX = (xPercents[i] / 100) * widths[i]
-
-    if (config.peek) {
-      const itemRightEdge = item.offsetLeft + curX + widths[i] - startX
-      const viewportCenter = containerWidth / 2
-      return itemRightEdge + gap / 2 - viewportCenter
-    } else if (config.centerSlide) {
-      const itemCenter = item.offsetLeft + curX + widths[i] / 2 - startX
-      const viewportCenter = containerWidth / 2
-      return itemCenter - viewportCenter
-    } else {
-      return item.offsetLeft + curX - startX
-    }
-  }
-
-  /**
-   * Calculate time positions for snapping
-   * These represent when each item hits the "start" position
-   */
   function populateSnapTimes() {
-    items.forEach((item, i) => {
-      times[i] = calculateSnapPos(item, i) / pixelsPerSecond
-    })
-
-    if (!shouldLoop) return
-
-    // Adjust for container padding if present (looping only)
-    const containerPaddingLeft = parseFloat(getComputedStyle(trackElement).paddingLeft) || 0
-
-    if (containerPaddingLeft > 0) {
-      const paddingTime = containerPaddingLeft / pixelsPerSecond
-      times = times.map(time => time - paddingTime)
+    const padding = shouldLoop ? parseFloat(getComputedStyle(trackElement).paddingLeft) || 0 : 0
+    for (let i = 0; i < items.length; i++) {
+      const x = offsetLefts[i] - startX + (translations[i] || 0)
+      let adjustment = 0
+      if (config.peek) adjustment = widths[i] + gap / 2 - containerWidth / 2
+      else if (config.centerSlide) adjustment = (widths[i] - containerWidth) / 2
+      times[i] = (x + adjustment - padding) / pixelsPerSecond
     }
   }
 
@@ -410,60 +321,37 @@ function horizontalLoop(app, items, config) {
    * @param {number} rawPos - Current raw position value (unbounded)
    */
   function updateItemPositions(rawPos) {
-    if (!shouldLoop) return
-
-    // Items wrap by the full cycle distance (totalWidth) to maintain relative positions
-    // This keeps all items within viewing distance as position grows/shrinks
-    const cycleDistance = totalWidth
-
-    // Initialize wrap offsets - calculate correct cycle directly (not incrementally)
-    // so items land in the right place even when position is many cycles away
-    if (itemWrapOffsets.length === 0) {
-      itemWrapOffsets = new Array(items.length)
-      for (let i = 0; i < items.length; i++) {
-        const distance = offsetLefts[i] - rawPos
-        const offset = Math.round(distance / -cycleDistance) * cycleDistance
-        itemWrapOffsets[i] = offset
-        items[i].style.transform = offset !== 0 ? `translateX(${offset}px)` : 'none'
-      }
-      return
-    }
-
-    // Wrap threshold: when an item is more than half a cycle from view, wrap it
-    const wrapThreshold = cycleDistance / 2
-
+    if (!shouldLoop || totalWidth <= 0) return
+    const half = totalWidth / 2
     for (let i = 0; i < items.length; i++) {
-      // Calculate this item's effective position (DOM position + wrap offset)
-      const effectivePos = offsetLefts[i] + itemWrapOffsets[i]
-
-      // Distance from current view position
-      // Positive = item is ahead (to the right), Negative = item is behind (to the left)
-      const distanceFromView = effectivePos - rawPos
-
-      let newOffset = itemWrapOffsets[i]
-
-      if (distanceFromView < -wrapThreshold) {
-        // Item is too far left (behind), wrap it forward (to the right)
-        newOffset = itemWrapOffsets[i] + cycleDistance
-      } else if (distanceFromView > wrapThreshold + containerWidth) {
-        // Item is too far right (ahead), wrap it backward (to the left)
-        newOffset = itemWrapOffsets[i] - cycleDistance
+      // offsetParent may be the page before the first transform is applied.
+      const x = offsetLefts[i] - startX
+      const previous = itemWrapOffsets[i]
+      let offset = previous
+      if (offset === undefined) {
+        offset = Math.round((rawPos - x) / totalWidth) * totalWidth
+      } else {
+        // Keep the existing wrap until well outside the viewport. A direct
+        // position.set() can cross many cycles in a single render.
+        const distance = x + offset - rawPos
+        if (distance < -half) {
+          offset += Math.ceil((-half - distance) / totalWidth) * totalWidth
+        } else if (distance > half + containerWidth) {
+          offset -= Math.ceil((distance - half - containerWidth) / totalWidth) * totalWidth
+        }
       }
 
-      // Only update DOM if offset changed
-      if (newOffset !== itemWrapOffsets[i]) {
-        // Effects compose the wrap offset into their own transform
-        if (!activeEffects.length) {
-          items[i].style.transform = newOffset !== 0 ? `translateX(${newOffset}px)` : 'none'
-        }
-        itemWrapOffsets[i] = newOffset
+      if (offset === previous) continue
+      itemWrapOffsets[i] = offset
+      if (!activeEffects.length) {
+        items[i].style.transform = offset ? `translateX(${offset}px)` : 'none'
       }
     }
   }
 
   /**
-   * Render effects (e.g. LooperStack). Each active effect gets a callback per
-   * item per frame and adds to a shared style slot; the core composes the
+   * Render effects (e.g. LooperStack). Each active effect gets a callback for
+   * each item and adds to a shared style slot. The core composes the
    * result with the item's wrap offset and writes it once, skipping writes
    * when nothing changed.
    *
@@ -495,7 +383,7 @@ function horizontalLoop(app, items, config) {
       effectItem.el = el
       effectItem.index = i
       effectItem.originalIndex = originalItemCount ? i % originalItemCount : i
-      effectItem.isClone = !!isCloneCache[i]
+      effectItem.isClone = i >= originalItemCount
       effectItem.x = offsetLefts[i] - startX + wrap - rawPos
       effectItem.width = widths[i]
       effectItem.wrap = wrap
@@ -535,7 +423,7 @@ function horizontalLoop(app, items, config) {
 
   /**
    * Attach the configured effects to this looper. An effect's attach() returns
-   * an instance ({ render, destroy? }) or null when it doesn't apply here.
+   * an instance ({ render, destroy?, renderOnChange? }) or null when it doesn't apply here.
    */
   function attachEffects() {
     const ctx = {
@@ -562,10 +450,6 @@ function horizontalLoop(app, items, config) {
       .filter(instance => instance && typeof instance.render === 'function')
   }
 
-  /**
-   * Refresh measurements and recalculate animation
-   * @param {boolean} deep - Whether to rebuild animation (on resize)
-   */
   function findNearestSnapPoint(target) {
     if (!times.length || !originalItemCount) return target
     const snap = nearestSnap(target, times, originalItemCount, pixelsPerSecond,
@@ -574,118 +458,47 @@ function horizontalLoop(app, items, config) {
     return snap.position
   }
 
+  /** @param {boolean} deep Rebuild the track and restore progress after a resize. */
   function refresh(deep = false) {
-    // Pause animation if running
-    const wasPlaying = animation && animation.speed !== 0
-    if (animation) {
-      animation.pause()
+    const previousSpan = shouldLoop ? originalItemsWidth : maxScrollPosition
+    const previousPosition = position.get()
+
+    // A manual refresh can change the visible width just like a window resize.
+    // Old wrap offsets are multiples of the old track length.
+    if (shouldLoop) itemWrapOffsets = []
+    effectCache = []
+    measureTrack()
+    populateSnapTimes()
+
+    const span = shouldLoop ? originalItemsWidth : maxScrollPosition
+    const rebuild = deep || (shouldLoop && span !== previousSpan)
+    const wasPlaying = animation?.state === 'running' && animation.speed !== 0
+    if (rebuild && animation) animation.stop()
+
+    const progress = previousSpan > 0 ? previousPosition / previousSpan : shouldLoop ? 1 : 0
+    const restored = rebuild ? progress * span : previousPosition
+    if (restored !== previousPosition) position.set(restored)
+
+    // Position changes paint linear rows synchronously. A looping row may
+    // already have a pending frame, so replace that with one immediate paint.
+    if (shouldLoop && !continuousEffects) cancelFrame(renderPosition)
+    if (shouldLoop || restored === previousPosition) renderPosition()
+    if (!rebuild) return
+
+    if (config.snap && !config.crawl) {
+      const snap = findNearestSnapPoint(restored)
+      const target = shouldLoop ? snap : Math.max(0, Math.min(snap, maxScrollPosition))
+      animate(position, target, { duration: 0.3, ease: 'easeOut' })
     }
 
-    if (deep) {
-      // Save pre-resize measurements for proportional position restore
-      const oldOriginalItemsWidth = originalItemsWidth
-      const oldMaxScrollPosition = maxScrollPosition
-      const oldPosition = position.get()
-
-      if (shouldLoop) {
-        // DEEP REFRESH: Reset wrap offset tracking (DOM transforms written by updateItemPositions init)
-        itemWrapOffsets = []
-      }
-      effectCache = []
-
-      // Remeasure everything
-      populateWidths()
-
-      // Check if we need to replicate more items
-      const currentContainerWidth = container.offsetWidth
-      const currentTotalWidth = getTotalWidthOfItems()
-
-      // Use same buffer multiplier as replication logic
-      if (shouldLoop && currentTotalWidth < currentContainerWidth * CLONE_BUFFER_MULTIPLIER) {
-        replicateItemsIfNeeded()
-        // Re-cache clone status for any new items
-        isCloneCache = items.map((item, i) => i >= originalItemCount)
-        populateWidths()
-      }
-
-      populateSnapTimes()
-
-      // Restore position proportionally to preserve scroll progress across resize
-      let restoredPos
-      if (shouldLoop) {
-        const ratio = oldOriginalItemsWidth > 0
-          ? oldPosition / oldOriginalItemsWidth
-          : 1
-        restoredPos = ratio * originalItemsWidth
-      } else {
-        const ratio = oldMaxScrollPosition > 0
-          ? oldPosition / oldMaxScrollPosition
-          : 0
-        restoredPos = ratio * maxScrollPosition
-      }
-
-      position.set(restoredPos)
-      lastPositionForDirection = restoredPos
-
-      // Apply position and item wraps synchronously to avoid flash
-      // (frame.render is async so we must write DOM directly here)
-      trackElement.style.transform = `translateX(${-restoredPos}px)`
-      updateItemPositions(restoredPos)
-      renderEffects(restoredPos)
-
-      // If snap is enabled, settle to nearest snap point
-      if (config.snap && !config.crawl) {
-        const snapPos = findNearestSnapPoint(restoredPos)
-        const clampedPos = shouldLoop ? snapPos : Math.max(0, Math.min(snapPos, maxScrollPosition))
-        animate(position, clampedPos, { duration: 0.3, ease: 'easeOut' })
-      }
-
-      // Recreate animation with new measurements
-      if (shouldLoop && config.crawl) {
-        // Stop old animation
-        if (animation) {
-          animation.stop()
-        }
-
-        // Recreate loop animation with new measurements
-        animation = startLoopAnimation()
-
-        // Restore playback state
-        if (wasPlaying) {
-          animation.play()
-        } else {
-          animation.pause()
-        }
-      } else if (config.crawl) {
-        // Non-looping: recreate animation
-        const duration = (totalWidth - container.offsetWidth) / pixelsPerSecond
-
-        if (animation) {
-          animation.stop()
-        }
-
-        animation = animate(position, totalWidth - container.offsetWidth, {
-          duration,
-          ease: 'linear',
-        })
-
-        if (wasPlaying) {
-          animation.play()
-        } else {
-          animation.pause()
-        }
-      }
-
-      // Update index display
-      updateIndexDisplay()
-    } else {
-      // Light refresh - just update measurements
-      populateWidths()
-      populateSnapTimes()
-      // Update positions based on current scroll
-      updateItemPositions(position.get())
-      renderEffects(position.get())
+    if (config.crawl && !reducedMotion) {
+      const end = totalWidth - containerWidth
+      animation = shouldLoop
+        ? startLoopAnimation()
+        : animate(position, end, { duration: end / pixelsPerSecond, ease: 'linear' })
+      if (!wasPlaying) animation.pause()
     }
+    updateIndexDisplay()
   }
 
   /**
@@ -725,19 +538,13 @@ function horizontalLoop(app, items, config) {
     return animation
   }
 
-  /**
-   * Stop the frame.render loop and cleanup listeners
-   * Called from init() and destroy()
-   */
-  function stopRenderLoop() {
-    if (renderUnsubscribe) {
-      // Unsubscribe from motionValue listener
-      if (renderUnsubscribe.positionUnsubscribe) {
-        renderUnsubscribe.positionUnsubscribe()
-      }
-      cancelFrame(renderUnsubscribe)
-      renderUnsubscribe = null
-    }
+  let continuousEffects = false
+
+  function renderPosition() {
+    const current = position.get()
+    trackElement.style.transform = `translateX(${-current}px)`
+    updateItemPositions(current)
+    renderEffects(current)
   }
 
   /**
@@ -752,17 +559,9 @@ function horizontalLoop(app, items, config) {
       document.head.appendChild(style)
     }
 
-    // Store original item count BEFORE replication
-    originalItemCount = items.length
-
-    // Replicate items if needed
-    replicateItemsIfNeeded()
-
-    // Cache which items are clones (avoid hasAttribute checks in hot paths)
-    isCloneCache = items.map((item, i) => i >= originalItemCount)
-
-    // Measure everything
-    populateWidths()
+    // Check before wrapping adds its own translations.
+    itemsHaveTransforms = items.some(item => getComputedStyle(item).transform !== 'none')
+    measureTrack()
     populateSnapTimes()
 
     // Warn if [data-looper] has overflow-x: clip — this clips wrapped items
@@ -780,61 +579,14 @@ function horizontalLoop(app, items, config) {
     // Set initial container position
     trackElement.style.willChange = 'transform'
 
-    // For looping (non-center mode): start viewing first CLONE, not originals
-    // This positions originals OFF-SCREEN LEFT so backward scroll reveals them smoothly
+    // Start one cycle in, with the first card at the leading edge.
     if (shouldLoop && !config.centerSlide) {
       position.set(originalItemsWidth)
-      lastPositionForDirection = originalItemsWidth
-      trackElement.style.transform = `translateX(${-originalItemsWidth}px)`
-    } else {
-      trackElement.style.transform = 'translateX(0px)'
-    }
-
-    // Set up RAF loop to update container position and wrap items
-    // Uses RAW position (no modulo) for container transform
-    // This is Motion's optimized render loop - prevents layout thrashing
-    function startRenderLoop() {
-      if (renderUnsubscribe) return // Already running
-
-      // Track scroll direction for wrap logic
-      const positionUnsubscribe = position.on('change', latest => {
-        const delta = latest - lastPositionForDirection
-        if (Math.abs(delta) > 1) {
-          scrollDirection = delta > 0 ? 1 : -1
-        }
-        lastPositionForDirection = latest
-      })
-
-      renderUnsubscribe = frame.render(() => {
-        // Use RAW position (no bounded) for container
-        const currentPos = position.get()
-        trackElement.style.transform = `translateX(${-currentPos}px)`
-
-        // Wrap items based on raw position
-        updateItemPositions(currentPos)
-        renderEffects(currentPos)
-      }, true) // true = keep alive
-
-      // Store unsubscribe function for cleanup
-      renderUnsubscribe.positionUnsubscribe = positionUnsubscribe
-    }
-
-    // Start the frame.render loop
-    if (shouldLoop) {
-      startRenderLoop()
-    } else {
-      // Non-looping: simple position listener to update container transform
-      positionUnsubscribe = position.on('change', latest => {
-        trackElement.style.transform = `translateX(${-latest}px)`
-        renderEffects(latest)
-      })
     }
 
     // Create animation by animating the position motionValue
     // Skip crawl entirely when reduced motion is preferred (H4)
     if (shouldLoop && config.crawl && !reducedMotion) {
-      const duration = totalWidth / pixelsPerSecond
-
       // Create initial animation (paused)
       animation = startLoopAnimation()
       animation.pause()
@@ -922,12 +674,7 @@ function horizontalLoop(app, items, config) {
       }
     }
 
-    // Attach render effects (LooperStack etc.)
     attachEffects()
-
-    // Set initial position
-    updateItemPositions(position.get())
-    renderEffects(position.get())
 
     // Center mode starts at the middle slide. Peek mode (which also sets
     // centerSlide) starts at the first slide: the viewport centres on the gap
@@ -945,6 +692,18 @@ function horizontalLoop(app, items, config) {
       position.set(initialPos)
       curIndex = startIndex
       updateIndexDisplay()
+    }
+
+    renderPosition()
+    // The Motion render step deduplicates a stable callback. No frame is kept
+    // alive for idle rows, except for custom effects that depend on the clock.
+    continuousEffects = shouldLoop && activeEffects.some(effect => !effect.renderOnChange)
+    if (continuousEffects) {
+      frame.render(renderPosition, true)
+    } else if (shouldLoop) {
+      positionUnsubscribe = position.on('change', () => frame.render(renderPosition))
+    } else {
+      positionUnsubscribe = position.on('change', renderPosition)
     }
 
     // Listen for resize events
@@ -968,24 +727,36 @@ function horizontalLoop(app, items, config) {
    * Replaces GSAP Draggable with optimized pointer events
    */
   function setupDrag() {
-    // isDragging is now module-level so wrap detection can see it
+    let activePointer = null
+    let dragListeners = null
     let startX = 0
     let startY = 0
     let startPosition = 0
     let velocityTracker = [] // Track recent movements for velocity calculation
     let hasDragged = false // Did movement exceed minimumMovement threshold?
-    let axisDecided = false // Has the drag axis been determined? (horizontal vs vertical)
     let stoppedAnimation = false // Was an animation stopped by this pointer down? (tap-to-stop)
     let resumeTimeout = null // Delayed crawl resume after tap-to-stop
     let activeMinimumMovement = config.minimumMovement // Adjusted per pointer type (touch vs mouse)
 
-    /**
-     * Capture-phase click handler that prevents link navigation after a drag.
-     * Added once per drag and auto-removes via { once: true }.
-     */
     function swallowClick(e) {
       e.preventDefault()
       e.stopPropagation()
+    }
+
+    function clearClickGuard() {
+      dragSurface.removeEventListener('click', swallowClick, true)
+    }
+
+    function releaseDrag() {
+      if (activePointer === null) return
+      dragListeners.abort()
+      dragListeners = null
+      if (dragSurface.hasPointerCapture?.(activePointer)) {
+        dragSurface.releasePointerCapture(activePointer)
+      }
+      activePointer = null
+      dragSurface.style.cursor = 'grab'
+      trackElement.classList.remove('looper-dragging')
     }
 
     /**
@@ -1023,8 +794,8 @@ function horizontalLoop(app, items, config) {
      * Handle pointer down - start drag
      */
     function onPointerDown(e) {
-      // Only handle primary pointer (left click, first touch)
-      if (e.button !== undefined && e.button !== 0) return
+      if (e.button !== 0 || activePointer !== null) return
+      clearClickGuard()
 
       // The drag surface is the wrapper, and next/previous buttons live inside
       // it — pressing one must not also arm a drag, or the tap that follows
@@ -1038,7 +809,7 @@ function horizontalLoop(app, items, config) {
         return
       }
 
-      isDragging = true
+      activePointer = e.pointerId
       indexSetByNav = false
       startX = e.clientX
       startY = e.clientY
@@ -1047,7 +818,6 @@ function horizontalLoop(app, items, config) {
       startPosition = shouldLoop ? position.get() : unstretch(position.get(), maxScrollPosition, containerWidth || container.offsetWidth, config.edgeElasticity)
       velocityTracker = [{ x: e.clientX, time: e.timeStamp }]
       hasDragged = false // Reset - will be set true if movement exceeds threshold
-      axisDecided = false // Reset - will be decided on first significant movement
 
       // Use higher threshold for touch to prevent accidental drags from finger imprecision
       activeMinimumMovement = e.pointerType === 'touch'
@@ -1095,25 +865,37 @@ function horizontalLoop(app, items, config) {
         e.preventDefault()
       }
 
-      // Add move/up listeners to window so events are never lost
-      // (pointer capture can silently fail or be released mid-drag)
-      window.addEventListener('pointermove', onPointerMove, { passive: false })
-      window.addEventListener('pointerup', onPointerUp)
-      window.addEventListener('pointercancel', onPointerUp)
+      dragListeners = new AbortController()
+      const { signal } = dragListeners
+      window.addEventListener('pointermove', onPointerMove, { passive: false, capture: true, signal })
+      window.addEventListener('pointerup', finishDrag, { capture: true, signal })
+      window.addEventListener('pointercancel', finishDrag, { capture: true, signal })
+      window.addEventListener('blur', finishDrag, { signal })
+      if (e.pointerType === 'mouse') {
+        window.addEventListener('pointerover', checkMouseRelease, { capture: true, signal })
+        dragSurface.addEventListener('lostpointercapture', finishDrag, { signal })
+      }
     }
 
-    /**
-     * Handle pointer move - update position
-     */
+    // A release outside the browser can leave us without a pointerup. Check
+    // before using the returning mouse's coordinates for position or velocity.
+    function checkMouseRelease(e) {
+      if (e.pointerType === 'mouse' && !(e.buttons & 1)) {
+        finishDrag(e)
+        return true
+      }
+      return false
+    }
+
     function onPointerMove(e) {
-      if (!isDragging) return
+      if (e.pointerId !== activePointer || checkMouseRelease(e)) return
 
       const currentX = e.clientX
       const currentTime = e.timeStamp
 
       // Axis locking: when movement first exceeds threshold, check if primarily
       // horizontal or vertical. If vertical, abort drag and let the browser scroll.
-      if (!axisDecided) {
+      if (!hasDragged) {
         const deltaX = Math.abs(currentX - startX)
         const deltaY = Math.abs(e.clientY - startY)
         const maxDelta = Math.max(deltaX, deltaY)
@@ -1121,15 +903,10 @@ function horizontalLoop(app, items, config) {
         // Wait until enough movement to decide
         if (maxDelta < activeMinimumMovement) return
 
-        axisDecided = true
-
         // If clearly vertical, abort — release pointer and let browser scroll.
         // Bias toward carousel interaction: vertical must be 1.2x horizontal to abort.
         if (deltaY > deltaX * 1.2) {
-          isDragging = false
-          window.removeEventListener('pointermove', onPointerMove)
-          window.removeEventListener('pointerup', onPointerUp)
-          window.removeEventListener('pointercancel', onPointerUp)
+          releaseDrag()
           // Resume crawl if we stopped it on pointerdown
           if (stoppedAnimation && config.crawl) {
             resumeCrawl()
@@ -1137,8 +914,16 @@ function horizontalLoop(app, items, config) {
           return
         }
 
-        // Horizontal — commit to drag
+        // Capture only committed drags so clicks still target the original link.
         hasDragged = true
+        if (e.pointerType === 'mouse') {
+          try {
+            dragSurface.setPointerCapture(e.pointerId)
+          } catch {
+            // Capture can fail if the pointer has already left the document.
+            // Window listeners still cover the release or re-entry.
+          }
+        }
         dragSurface.style.cursor = 'grabbing'
         trackElement.classList.add('looper-dragging')
       }
@@ -1169,27 +954,16 @@ function horizontalLoop(app, items, config) {
       }
     }
 
-    /**
-     * Handle pointer up - end drag and start inertia
-     */
-    function onPointerUp(e) {
-      if (!isDragging) return
+    function finishDrag(e) {
+      if (e.type !== 'blur' && e.pointerId !== activePointer) return
+      if (e.type === 'lostpointercapture' && e.target !== dragSurface) return
+      releaseDrag()
 
-      isDragging = false
-
-      // Clean up listeners
-      window.removeEventListener('pointermove', onPointerMove)
-      window.removeEventListener('pointerup', onPointerUp)
-      window.removeEventListener('pointercancel', onPointerUp)
-
-      // Reset cursor and re-enable hover effects (only if we actually dragged)
-      if (hasDragged) {
-        dragSurface.style.cursor = 'grab'
-        trackElement.classList.remove('looper-dragging')
-
-        // Swallow the next click event so links don't navigate after a drag.
-        // The browser fires click after pointerup — capture it before it reaches any <a>.
+      // Only a real pointerup can generate a click. If it happens outside the
+      // window, remove the guard before the next unrelated click.
+      if (hasDragged && e.type === 'pointerup') {
         dragSurface.addEventListener('click', swallowClick, { capture: true, once: true })
+        setTimeout(clearClickGuard, 0)
       }
 
       // If this was a click (not a drag):
@@ -1197,6 +971,10 @@ function horizontalLoop(app, items, config) {
       //   then resume crawl after a delay so it doesn't feel jittery
       // - Otherwise, forward the click to the element under the pointer
       if (!hasDragged) {
+        if (e.type !== 'pointerup') {
+          if (stoppedAnimation && config.crawl) resumeCrawl()
+          return
+        }
         if (!stoppedAnimation) {
           const clickedElement = document.elementFromPoint(e.clientX, e.clientY)
           if (clickedElement) {
@@ -1210,17 +988,12 @@ function horizontalLoop(app, items, config) {
         return
       }
 
-      // Calculate velocity from pointermove samples only.
-      // Do NOT use pointerup/pointercancel clientX — iOS Safari often reports 0
-      // on pointercancel which corrupts velocity and direction calculations.
-      let velocity = getVelocity()
-
-      // Use last reliable pointermove position for direction check (not e.clientX
-      // which may be 0 from a pointercancel event on iOS)
-      const lastTrackedX = velocityTracker.length > 0
-        ? velocityTracker[velocityTracker.length - 1].x
-        : e.clientX
-      const overallDelta = lastTrackedX - startX
+      // A captured release keeps the throw. After losing focus or missing
+      // the release, settle without replaying an old flick on re-entry.
+      const last = velocityTracker[velocityTracker.length - 1]
+      const released = e.type === 'pointerup' || e.type === 'pointercancel'
+      let velocity = released && e.timeStamp - last.time <= VELOCITY_WINDOW_MS ? getVelocity() : 0
+      const overallDelta = last.x - startX
 
       // Sanity check: velocity direction must match overall drag direction.
       if (overallDelta > 0 && velocity < 0) velocity = 0
@@ -1418,11 +1191,6 @@ function horizontalLoop(app, items, config) {
     }
 
     /**
-     * Find the nearest snap point to a given position
-     * @param {number} targetPos - Position to find nearest snap point for
-     * @returns {number} The snap position
-     */
-    /**
      * Snap to nearest item with animation
      * Uses Motion's native inertia with modifyTarget for natural physics + snap
      * @param {number} velocity - Optional cursor velocity for inertia-based snapping
@@ -1430,8 +1198,9 @@ function horizontalLoop(app, items, config) {
     function snapToNearest(velocity = 0) {
       const currentPos = position.get()
 
-      // Reduced motion: instant snap with short duration, no inertia (H4)
-      if (reducedMotion) {
+      // After a missed release there is no reliable velocity. Motion skips
+      // inertia for a zero-distance throw, so animate directly to the snap.
+      if (reducedMotion || velocity === 0) {
         const snapPos = findNearestSnapPoint(currentPos)
         const clampedPos = shouldLoop ? snapPos : Math.max(0, Math.min(snapPos, maxScrollPosition))
         snapAnimation = animate(position, clampedPos, {
@@ -1442,6 +1211,7 @@ function horizontalLoop(app, items, config) {
           .then(() => {
             snapAnimation = null
             updateIndexDisplay()
+            if (config.crawl) resumeCrawl()
           })
           .catch(() => { snapAnimation = null })
         return
@@ -1605,10 +1375,9 @@ function horizontalLoop(app, items, config) {
     dragState = {
       cleanup: () => {
         dragSurface.removeEventListener('pointerdown', onPointerDown)
-        dragSurface.removeEventListener('click', swallowClick, { capture: true })
-        window.removeEventListener('pointermove', onPointerMove)
-        window.removeEventListener('pointerup', onPointerUp)
-        window.removeEventListener('pointercancel', onPointerUp)
+        releaseDrag()
+        clearClickGuard()
+        clearTimeout(resumeTimeout)
       },
     }
   }
@@ -1966,8 +1735,7 @@ function horizontalLoop(app, items, config) {
         hoverCleanup = null
       }
 
-      // Stop frame.render loop
-      stopRenderLoop()
+      cancelFrame(renderPosition)
 
       // Cleanup position listeners (C3)
       if (positionUnsubscribe) {
@@ -2033,16 +1801,16 @@ function horizontalLoop(app, items, config) {
 export default class Looper {
   constructor(app, opts = {}) {
     this.app = app
-    this.opts = _defaultsDeep(opts, DEFAULT_OPTIONS)
+    this.opts = applyNestedDefaults(opts, DEFAULT_OPTIONS)
     this.loopers = []
     this.pendingLoopers = []
     this.init()
   }
 
   init() {
-    this.looperElements = Dom.all(this.opts.selector)
+    this.looperElements = all(this.opts.selector)
     this.looperElements.forEach((element, idx) => {
-      const items = Dom.all(element, ITEM_SELECTOR)
+      const items = all(element, ITEM_SELECTOR)
 
       if (!items.length) {
         return
@@ -2050,7 +1818,7 @@ export default class Looper {
 
       // Find the wrapper element (with opacity: 0)
       const wrapper =
-        Dom.find(element, '[data-looper-container]') || Dom.find(element, '.looper-wrapper')
+        find(element, '[data-looper-container]') || find(element, '.looper-wrapper')
 
       if (!wrapper) {
         console.error(
@@ -2177,8 +1945,8 @@ export default class Looper {
       element.$loop = loop
 
       // Setup navigation buttons if present (C2 - store refs for cleanup)
-      const next = Dom.find(element, '[data-panner-next]')
-      const previous = Dom.find(element, '[data-panner-previous]')
+      const next = find(element, '[data-panner-next]')
+      const previous = find(element, '[data-panner-previous]')
       const navCleanups = []
 
       if (next) {
@@ -2201,13 +1969,13 @@ export default class Looper {
       if (this.opts.onReveal) {
         // Custom reveal callback — caller handles animation and lazyload
         if (this.app?.lazyload && wrapper) {
-          const pictures = Dom.all(wrapper, '[data-ll-srcset]')
+          const pictures = all(wrapper, '[data-ll-srcset]')
           pictures.forEach(picture => this.app.lazyload.revealPicture(picture))
         }
         this.opts.onReveal(wrapper, loop)
       } else if (this.app?.lazyload && wrapper) {
         const wrapperRect = wrapper.getBoundingClientRect()
-        const pictures = Dom.all(wrapper, '[data-ll-srcset]')
+        const pictures = all(wrapper, '[data-ll-srcset]')
         const viewportPictures = []
 
         pictures.forEach(picture => {

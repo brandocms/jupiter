@@ -2,17 +2,16 @@
  * Vendor imports
  */
 import { animate, stagger } from 'motion'
-import _defaultsDeep from 'lodash.defaultsdeep'
 
 /**
  * Jupiter imports
  */
+import { applyNestedDefaults } from '../../utils/applyDefaults'
 import * as Events from '../../events'
 import prefersReducedMotion from '../../utils/prefersReducedMotion'
 import imageIsLoaded from '../../utils/imageIsLoaded'
 import imagesAreLoaded from '../../utils/imagesAreLoaded'
 import { set, delayedCall, convertEasing } from '../../utils/motion-helpers'
-import Dom from '../Dom'
 
 /**
  * Debug logging
@@ -226,7 +225,7 @@ export default class Moonwalk {
    */
   constructor(app, opts = {}, container = document.body) {
     this.app = app
-    this.opts = _defaultsDeep(opts, DEFAULT_OPTIONS)
+    this.opts = applyNestedDefaults(opts, DEFAULT_OPTIONS)
     if (container !== document.body) {
       this.opts.on = null
     }
@@ -494,7 +493,7 @@ export default class Moonwalk {
    * @param {*} section
    */
   parseChildren(section) {
-    const mwc = Dom.all(section, '[data-moonwalk-children]')
+    const mwc = section.querySelectorAll('[data-moonwalk-children]')
 
     Array.from(mwc).forEach((c) => {
       const key = c.getAttribute('data-moonwalk-children')
@@ -1180,7 +1179,7 @@ export default class Moonwalk {
       hasAlphaTween: !!alphaTween,
     })
 
-    if (Dom.hasAttribute(target, 'data-moonwalked')) {
+    if (target.hasAttribute('data-moonwalked')) {
       if (DEBUG) logMoonwalk('TweenJS', 'Already moonwalked, skipping', { target: targetId })
       return
     }
@@ -1272,7 +1271,7 @@ export default class Moonwalk {
     tweenTransition,
     tweenOverlap
   ) {
-    if (Dom.hasAttribute(target, 'data-moonwalked')) {
+    if (target.hasAttribute('data-moonwalked')) {
       return
     }
 

@@ -71,6 +71,7 @@ export default class LooperStack {
      */
     attach(ctx: any): {
         name: string;
+        renderOnChange: boolean;
         readonly settings: any;
         /**
          * Retune live. Takes a preset name, or settings (optionally with a `preset` key).

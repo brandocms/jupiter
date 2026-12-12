@@ -5,8 +5,6 @@
 
 import { animate, scroll, stagger, motionValue } from 'motion'
 
-import defaultsDeep from 'lodash.defaultsdeep'
-
 import Application from './modules/Application'
 import Breakpoints from './modules/Breakpoints'
 import Cookies from './modules/Cookies'
@@ -40,17 +38,12 @@ import StickyHeader from './modules/StickyHeader'
 import Toggler from './modules/Toggler'
 import Typography from './modules/Typography'
 
+import _defaultsDeep from './utils/defaultsDeep'
 import imageIsLoaded from './utils/imageIsLoaded'
 import imagesAreLoaded from './utils/imagesAreLoaded'
 import loadScript from './utils/loadScript'
 import rafCallback from './utils/rafCallback'
 import prefersReducedMotion from './utils/prefersReducedMotion'
-
-/**
- * The public lodash helper accepts one or more default objects.
- * @type {<T, U = {}, V = {}, W = {}>(target: T, defaults?: U, more?: V, extra?: W, ...sources: any[]) => T & U & V & W}
- */
-const _defaultsDeep = defaultsDeep
 
 export {
   Application,

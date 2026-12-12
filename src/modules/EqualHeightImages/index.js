@@ -24,19 +24,32 @@ export default class EqualHeightImages {
 
   run() {
     const generation = this.generation = (this.generation || 0) + 1
-    for (const canvas of this.canvases) {
-      const images = canvas.querySelectorAll('img')
-      imagesAreLoaded(images).then(() => {
-        if (generation !== this.generation) return
+    const apply = groups => {
+      if (generation !== this.generation) return
+      for (const images of groups) {
         for (const img of images) {
           if (this.adjusted.has(img)) img.style.removeProperty('min-height')
           this.adjusted.add(img)
         }
-        equalizeRows(images, img => img.naturalWidth
-          ? Math.min(img.height, img.width * img.naturalHeight / img.naturalWidth)
-          : img.height)
-      })
+      }
+      equalizeRows(groups, img => img.naturalWidth
+        ? Math.min(img.height, img.width * img.naturalHeight / img.naturalWidth)
+        : img.height)
     }
+
+    // Most resizes have no pending images. Batch those galleries, and let
+    // each remaining gallery finish independently of slower neighbours.
+    const ready = []
+    for (const canvas of this.canvases) {
+      const images = canvas.querySelectorAll('img')
+      const pending = []
+      for (const img of images) {
+        if (!img.complete) pending.push(img)
+      }
+      if (pending.length) imagesAreLoaded(pending).then(() => apply([images]))
+      else ready.push(images)
+    }
+    if (ready.length) queueMicrotask(() => apply(ready))
   }
 
   destroy() {

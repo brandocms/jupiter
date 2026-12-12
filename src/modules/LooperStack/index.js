@@ -125,6 +125,7 @@ export default class LooperStack {
 
     return {
       name: 'stack',
+      renderOnChange: true,
 
       get settings() {
         return { ...settings }

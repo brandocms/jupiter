@@ -325,6 +325,111 @@ test.describe('Jupiter Looper Module', () => {
       expect(finalState.position).toBeGreaterThan(initialPos)
     })
 
+    test('throwing past either edge of the viewport releases the carousel on return', async ({ page }) => {
+      const wrapper = page.getByTestId('looper-basic').locator('[data-looper-container]')
+      const track = wrapper.locator('[data-looper]')
+      const { width } = page.viewportSize()
+      const { y, height } = await wrapper.boundingBox()
+      const midY = y + height / 2
+      for (const edge of [-80, width + 80]) {
+        await page.mouse.move(width / 2, midY)
+        await page.mouse.down()
+        await page.mouse.move((width / 2 + edge) / 2, midY, { steps: 4 })
+        await expect(track).toHaveClass(/looper-dragging/)
+        await page.mouse.move(edge, midY, { steps: 4 })
+        await page.mouse.up()
+        await page.mouse.move(width / 2, midY)
+        await expect(track).not.toHaveClass(/looper-dragging/)
+        await expect(wrapper).toHaveCSS('cursor', 'grab')
+      }
+    })
+
+    test('a missed mouse release ends the drag before the returning pointer moves the row', async ({ page }) => {
+      const row = page.getByTestId('looper-links')
+      const start = await row.evaluate(el => el.$loop.position.get())
+      const result = await row.evaluate(row => {
+        const surface = row.querySelector('[data-looper-container]')
+        const track = row.querySelector('[data-looper]')
+        const send = (type, x, buttons) => surface.dispatchEvent(new PointerEvent(type, {
+          pointerId: 41, pointerType: 'mouse', isPrimary: true, clientX: x, buttons, bubbles: true,
+        }))
+        const position = () => row.$loop.position.get()
+        const start = position()
+        send('pointerdown', 400, 1)
+        send('pointermove', 220, 1)
+        const dragged = position() - start
+        // No pointerup or lostpointercapture reached this window.
+        send('pointermove', 910, 0)
+        send('pointermove', 620, 0)
+        const returned = position() - start
+        const dragging = track.classList.contains('looper-dragging')
+        const cursor = surface.style.cursor
+        // There is no post-drag click to suppress after a missed release.
+        const link = track.querySelector('a')
+        let clicked = false
+        link.addEventListener('click', e => { e.preventDefault(); clicked = true })
+        link.click()
+        return { dragged, returned, dragging, cursor, clicked }
+      })
+      expect(result).toEqual({ dragged: 180, returned: 180, dragging: false, cursor: 'grab', clicked: true })
+      // The snap row should still settle onto the next 300px card after the 20px gap.
+      await expect.poll(() => row.evaluate(el => el.$loop.position.get())).toBeCloseTo(start + 320, 0)
+    })
+
+    test('another pointer cannot take over a drag and window blur releases it', async ({ page }) => {
+      const result = await page.getByTestId('looper-basic').evaluate(row => {
+        const surface = row.querySelector('[data-looper-container]')
+        const track = row.querySelector('[data-looper]')
+        const send = (type, x, pointerId) => surface.dispatchEvent(new PointerEvent(type, {
+          pointerId, pointerType: 'touch', clientX: x, buttons: type === 'pointerup' ? 0 : 1, bubbles: true,
+        }))
+        const position = () => row.$loop.position.get()
+        const start = position()
+        send('pointerdown', 600, 1)
+        send('pointermove', 500, 1)
+        send('pointerdown', 200, 2)
+        send('pointermove', 100, 2)
+        send('pointerup', 100, 2)
+        const stillDragging = track.classList.contains('looper-dragging')
+        send('pointermove', 360, 1)
+        window.dispatchEvent(new Event('blur'))
+        send('pointermove', 120, 1)
+        return { stillDragging, dragging: track.classList.contains('looper-dragging'), delta: position() - start }
+      })
+      expect(result.stillDragging).toBe(true)
+      expect(result.dragging).toBe(false)
+      expect(result.delta).toBeCloseTo(240)
+    })
+
+    test('mouse capture follows a horizontal drag and cleans up if the browser drops it', async ({ page }) => {
+      const wrapper = page.getByTestId('looper-basic').locator('[data-looper-container]')
+      const track = wrapper.locator('[data-looper]')
+      const box = await wrapper.boundingBox()
+      await wrapper.evaluate(el => el.addEventListener('pointerdown', event => {
+        el.dataset.pointer = String(event.pointerId)
+      }, { once: true }))
+      await page.mouse.move(box.x + 400, box.y + 80)
+      await page.mouse.down()
+      await page.mouse.move(box.x + 200, box.y + 80, { steps: 3 })
+      await expect(track).toHaveClass(/looper-dragging/)
+      const captured = await wrapper.evaluate(el => {
+        const id = Number(el.dataset.pointer)
+        if (!el.hasPointerCapture(id)) return false
+        el.releasePointerCapture(id)
+        return true
+      })
+      expect(captured).toBe(true)
+      await page.mouse.move(box.x + 180, box.y + 80)
+      await expect(track).not.toHaveClass(/looper-dragging/)
+      await expect(wrapper).toHaveCSS('cursor', 'grab')
+      await page.mouse.up()
+      await page.mouse.down()
+      await page.mouse.move(box.x + 80, box.y + 80)
+      await expect(track).toHaveClass(/looper-dragging/)
+      await page.mouse.up()
+      await expect(track).not.toHaveClass(/looper-dragging/)
+    })
+
     test('click still works on link items', async ({ page }) => {
       await page.evaluate(() => { window.location.hash = '' })
 

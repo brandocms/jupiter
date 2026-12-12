@@ -31,7 +31,13 @@ From a checkout, run `yarn install --frozen-lockfile` and `yarn vite`, then open
 
 Import the components your page uses from `@brandocms/jupiter`. A production bundler can tree-shake the package’s ES module entry. The standalone ES and UMD files in `test-pages/dist` include the complete API and its dependencies, `hls.js` among them, which makes them about 840 kB (250 kB gzip); a bundled import of SmartVideo loads `hls.js` only on a page that needs it.
 
-Run `yarn size` from the repository to measure the npm tarball, both standalone builds, and production bundles for individual and combined imports. The default Application fader uses Web Animations. In a code-splitting build, the Motion fallback and debug-panel animations load on demand. The tarball value is its download size. For JavaScript the command reports raw, gzip and Brotli bytes, with on-demand chunks shown separately from the initial import. See the [audit measurements](docs/codebase-audit.html) for the before-and-after comparison.
+Run `yarn size` from the repository to measure the npm tarball, both standalone builds, and production bundles for individual and combined imports. The default Application fader, Popup, Popover and Toggler use Web Animations. In a code-splitting build, the Motion fallback and debug-panel animations load on demand. The tarball value is its download size. For JavaScript the command reports raw, gzip and Brotli bytes, with on-demand chunks shown separately from the initial import. See the [audit measurements](docs/codebase-audit.html) for the before-and-after comparison.
+
+## Rendering benchmarks
+
+Run `yarn vite:build` followed by `yarn benchmark:render` to measure the current standalone build in Chromium. To compare two builds, pass both paths to `yarn benchmark:render before.umd.js test-pages/dist/jupiter.umd.js`.
+
+The benchmark reports the median time and average browser layout count over 31 equal-height updates on 60 rows of six items. It also counts DOM cards for a looping row of 20 cards and per-item render calls for an idle LooperStack over 30 frames. Compare timings on the same machine under similar load.
 
 ## Application
 
@@ -511,6 +517,10 @@ By default anchor links get added to the browser history. You can skip this by s
 ## Looper and Marquee
 
 `new Looper(app)` scans `[data-moonwalk-run="loop"]` containers. Inside each, place a `[data-looper]` track with `[data-looper-item]` children inside a `[data-looper-container]` wrapper. Clip overflow on the wrapper. Looper measures and reveals the carousel when the application is revealed, or immediately if that already happened. Call `destroy()` when removing the view. See the [basic markup](test-pages/looper/basic.html), [peek layout](test-pages/looper/peek.html) and [teardown demo](test-pages/looper/destroy.html).
+
+Looper wraps the original cards when the row is wide enough. Short rows and rows configured with effects get extra copies to keep both edges filled. Looper reuses those copies when the wrapper shrinks and removes them on `destroy()`. If your layout changes without a window resize, call `loop.refresh()` on the affected controller.
+
+A stationary looping row with no effects or only LooperStack renders when its position, layout or settings change. Custom effects still run every frame by default. If an effect depends only on position and geometry, its `attach(ctx)` method can return `{ render, renderOnChange: true }`. Call `ctx.invalidate()` after changing effect settings.
 
 `new Marquee(app, container, options)` uses `[data-marquee]`, `[data-marquee-holder]` and `[data-marquee-item]` descendants. `speed` defaults to 100 pixels per second. Set `reversed: true` for rightward movement or `draggable: true` for drag and inertia. Call `destroy()` when removing the marquee. See the [marquee demo](test-pages/marquee.html) and [drag example](test-pages/marquee/drag.html).
 

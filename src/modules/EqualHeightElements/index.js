@@ -14,13 +14,13 @@ export default class EqualHeightElements {
   }
 
   initialize() {
-    for (const canvas of all(this.container, '[data-eq-height-elements]')) {
-      const elements = all(canvas, this.selector)
+    const groups = all(this.container, '[data-eq-height-elements]').map(canvas => all(canvas, this.selector))
+    for (const elements of groups) {
       for (const el of elements) {
         if (el.hasAttribute('data-eq-height-elements-adjusted')) el.style.removeProperty('min-height')
       }
-      equalizeRows(elements, (_el, rect) => rect.height, true)
     }
+    equalizeRows(groups, (_el, rect) => rect.height, true)
   }
 
   destroy() {

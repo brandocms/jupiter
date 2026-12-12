@@ -35,13 +35,9 @@ import imagesAreLoaded from './utils/imagesAreLoaded';
 import loadScript from './utils/loadScript';
 import prefersReducedMotion from './utils/prefersReducedMotion';
 import rafCallback from './utils/rafCallback';
-/**
- * The public lodash helper accepts one or more default objects.
- * @type {<T, U = {}, V = {}, W = {}>(target: T, defaults?: U, more?: V, extra?: W, ...sources: any[]) => T & U & V & W}
- */
-export const _defaultsDeep: <T, U = {}, V = {}, W = {}>(target: T, defaults?: U, more?: V, extra?: W, ...sources: any[]) => T & U & V & W;
+import _defaultsDeep from './utils/defaultsDeep';
 import { animate } from 'motion';
 import { scroll } from 'motion';
 import { stagger } from 'motion';
 import { motionValue } from 'motion';
-export { Application, Breakpoints, Cookies, CoverOverlay, Dataloader, Dom, DoubleHeader, Dropdown, EqualHeightElements, EqualHeightImages, Events, FixedHeader, FooterReveal, Parallax, HeroSlider, HeroVideo, Lazyload, Lightbox, Links, Looper, LooperStack, Marquee, MobileMenu, Moonwalk, Popover, Popup, ScrollSpy, SmartVideo, StackedBoxes, StickyHeader, Toggler, Typography, imageIsLoaded, imagesAreLoaded, loadScript, prefersReducedMotion, rafCallback, animate, scroll, stagger, motionValue };
+export { Application, Breakpoints, Cookies, CoverOverlay, Dataloader, Dom, DoubleHeader, Dropdown, EqualHeightElements, EqualHeightImages, Events, FixedHeader, FooterReveal, Parallax, HeroSlider, HeroVideo, Lazyload, Lightbox, Links, Looper, LooperStack, Marquee, MobileMenu, Moonwalk, Popover, Popup, ScrollSpy, SmartVideo, StackedBoxes, StickyHeader, Toggler, Typography, imageIsLoaded, imagesAreLoaded, loadScript, prefersReducedMotion, rafCallback, _defaultsDeep, animate, scroll, stagger, motionValue };

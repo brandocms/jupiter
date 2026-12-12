@@ -10,7 +10,7 @@
  */
 
 import { animate } from 'motion'
-import _defaultsDeep from 'lodash.defaultsdeep'
+import { applyNestedDefaults } from '../../utils/applyDefaults'
 import prefersReducedMotion from '../../utils/prefersReducedMotion'
 import * as Events from '../../events'
 import imageIsLoaded from '../../utils/imageIsLoaded'
@@ -68,7 +68,7 @@ const DEFAULT_OPTIONS = {
 export default class HeroSlider {
   constructor(app, opts = {}) {
     this.app = app
-    this.opts = _defaultsDeep(opts, DEFAULT_OPTIONS)
+    this.opts = applyNestedDefaults(opts, DEFAULT_OPTIONS)
 
     if (typeof this.opts.el === 'string') {
       this.el = document.querySelector(this.opts.el)

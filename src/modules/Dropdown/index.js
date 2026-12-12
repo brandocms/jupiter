@@ -1,6 +1,6 @@
 import { animate, stagger } from 'motion'
-import _defaultsDeep from 'lodash.defaultsdeep'
-import Dom from '../Dom'
+import { applyNestedDefaults } from '../../utils/applyDefaults'
+import { find, all } from '../Dom/query'
 import { set } from '../../utils/motion-helpers'
 
 /**
@@ -47,7 +47,7 @@ const DEFAULT_OPTIONS = {
 export default class Dropdown {
   constructor(app, opts = {}) {
     this.app = app
-    this.opts = _defaultsDeep(opts, DEFAULT_OPTIONS)
+    this.opts = applyNestedDefaults(opts, DEFAULT_OPTIONS)
     this.elements = {}
     this.open = false
     this.element = opts.el
@@ -56,19 +56,19 @@ export default class Dropdown {
     if (this.element.matches && this.element.matches(this.opts.selectors.trigger)) {
       this.elements.trigger = this.element
     } else {
-      this.elements.trigger = Dom.find(this.element, this.opts.selectors.trigger)
+      this.elements.trigger = find(this.element, this.opts.selectors.trigger)
     }
 
     if (this.elements.trigger && this.elements.trigger.hasAttribute('data-dropdown-target')) {
       const dropdownTarget = this.elements.trigger.getAttribute(
         'data-dropdown-target'
       )
-      this.elements.menu = Dom.find(dropdownTarget)
+      this.elements.menu = find(dropdownTarget)
     } else {
-      this.elements.menu = Dom.find(this.element, this.opts.selectors.menu)
+      this.elements.menu = find(this.element, this.opts.selectors.menu)
     }
 
-    this.elements.menuItems = Dom.all(
+    this.elements.menuItems = all(
       this.elements.menu,
       this.opts.selectors.menuItems
     )
@@ -111,11 +111,7 @@ export default class Dropdown {
     const menuTop = menuRect.top
 
     // Update CSS variable for height (if used in your styles)
-    Dom.setCSSVar(
-      'dropdown-menu-height',
-      `${menuHeight}px`,
-      this.elements.menu
-    )
+    this.elements.menu.style.setProperty('--dropdown-menu-height', `${menuHeight}px`)
 
     // Vertical placement: if the menu overflows the bottom, set placement to "top"
     if (menuHeight + menuTop > viewportHeight) {
@@ -124,10 +120,9 @@ export default class Dropdown {
       this.elements.menu.setAttribute('data-dropdown-placement', 'bottom')
     }
 
-    // Horizontal check: adjust left offset if the menu is offscreen
-    const computedStyle = window.getComputedStyle(this.elements.menu)
-    let currentLeft = parseFloat(computedStyle.left) || 0
-
+    // Read the computed offset only when the menu needs a correction.
+    if (menuRect.left >= 0 && menuRect.right <= viewportWidth) return
+    const currentLeft = parseFloat(getComputedStyle(this.elements.menu).left) || 0
     if (menuRect.left < 0) {
       // Shift right by the amount it's off the left edge
       this.elements.menu.style.left = `${currentLeft - menuRect.left}px`

@@ -10,11 +10,11 @@
  */
 
 import { animate } from 'motion'
-import _defaultsDeep from 'lodash.defaultsdeep'
+import { applyNestedDefaults } from '../../utils/applyDefaults'
 import * as Events from '../../events'
 import prefersReducedMotion from '../../utils/prefersReducedMotion'
 import imageIsLoaded from '../../utils/imageIsLoaded'
-import Dom from '../Dom'
+import { find } from '../Dom/query'
 import { set, animateAutoAlpha } from '../../utils/motion-helpers'
 
 /**
@@ -85,7 +85,7 @@ export default class HeroVideo {
     this.booting = true
     this.playing = false
     this.forcePaused = false
-    this.opts = _defaultsDeep(opts, DEFAULT_OPTIONS)
+    this.opts = applyNestedDefaults(opts, DEFAULT_OPTIONS)
     this.elements = {}
 
     if (typeof this.opts.el === 'string') {
@@ -114,7 +114,7 @@ export default class HeroVideo {
       overflow: 'hidden',
     })
 
-    this.cover = Dom.find(this.el, '[data-cover]')
+    this.cover = find(this.el, '[data-cover]')
     if (this.cover) {
       animateAutoAlpha(this.cover, 0, { duration: 0 })
     }
